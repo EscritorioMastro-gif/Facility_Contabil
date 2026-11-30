@@ -222,6 +222,54 @@ def test_mesma_coluna_com_duas_funcoes_e_erro():
         parse_planilha(controle_xlsx(), ExcelMapeamento(**{**MAPA, "historico": [1, 3]}))
 
 
+# --------------------------------------------------------------------------- #
+# Importações Personalizadas: colunas Conta Débito e Conta Crédito
+# --------------------------------------------------------------------------- #
+def test_sem_conta_debito_e_credito_o_raw_fica_como_antes():
+    r = parse_planilha(controle_xlsx(), ExcelMapeamento(**MAPA))
+    assert set(r.transactions[1].raw) == {"linha", "aba"}
+
+
+def test_conta_debito_e_credito_levam_o_texto_das_colunas():
+    # B = Conta Débito (e também histórico), C = Conta Crédito
+    mapa = dict(aba=0, data=0, valor=3, historico=[1], debito=1, credito=2)
+    r = parse_planilha(controle_xlsx(), ExcelMapeamento(**mapa))
+    por_linha = {t.raw["linha"]: t for t in r.transactions}
+    assert (por_linha[6].raw["debito"], por_linha[6].raw["credito"]) == ("Pix fornecedor", "Fornecedor B")
+    assert (por_linha[9].raw["debito"], por_linha[9].raw["credito"]) == ("Aluguel", "Imobiliária C")
+    # a mesma coluna como Conta Débito e histórico: o texto vai nos dois
+    assert por_linha[6].description == "Pix fornecedor"
+    # célula vazia → texto vazio (a conta fica pra Revisão)
+    assert (por_linha[11].raw["debito"], por_linha[11].raw["credito"]) == ("", "")
+    # o valor entra sem sinal; o sinal só continua dizendo entrada/saída
+    assert por_linha[6].amount_cents == 123456
+
+
+def test_so_uma_das_contas_e_sem_historico_tambem_vale():
+    r = parse_planilha(controle_xlsx(), ExcelMapeamento(aba=0, data=0, valor=3, credito=2))
+    por_linha = {t.raw["linha"]: t for t in r.transactions}
+    assert por_linha[5].raw == {"linha": 5, "aba": "Agosto", "credito": "Cliente A"}
+    assert por_linha[5].description == ""
+    # sem coluna de histórico escolhida não tem por que avisar "sem histórico"
+    assert not any("sem histórico" in w for w in r.warnings)
+
+
+def test_conta_na_coluna_da_data_ou_do_valor_ou_as_duas_na_mesma_e_erro():
+    with pytest.raises(PlanilhaInvalidaError, match="Data e a do Valor"):
+        parse_planilha(controle_xlsx(), ExcelMapeamento(**{**MAPA, "debito": 3}))
+    with pytest.raises(PlanilhaInvalidaError, match="Data e a do Valor"):
+        parse_planilha(controle_xlsx(), ExcelMapeamento(**{**MAPA, "credito": 0}))
+    with pytest.raises(PlanilhaInvalidaError, match="colunas diferentes"):
+        parse_planilha(controle_xlsx(), ExcelMapeamento(**{**MAPA, "debito": 2, "credito": 2}))
+
+
+def test_sem_historico_e_sem_contas_e_erro():
+    with pytest.raises(PlanilhaInvalidaError, match="histórico"):
+        parse_planilha(controle_xlsx(), ExcelMapeamento(aba=0, data=0, valor=3))
+    with pytest.raises(PlanilhaInvalidaError, match="coluna H não existe"):
+        parse_planilha(controle_xlsx(), ExcelMapeamento(aba=0, data=0, valor=3, debito=7))
+
+
 def test_arquivo_que_nao_e_planilha():
     with pytest.raises(PlanilhaInvalidaError, match="não é uma planilha Excel"):
         ler_planilha(b"Data;Valor\n01/08/2026;10,00\n")

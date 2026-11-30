@@ -14,6 +14,7 @@ import { portalClientesRouter } from '../portal/clientes.js';
 import { portalExtratosRouter } from '../portal/extratos.js';
 import { portalClassificacoesRouter } from '../portal/classificacoes.js';
 import { equipeRouter } from '../equipe/router.js';
+import { personalizadasRouter } from '../personalizadas/router.js';
 import { exigirEscritorio } from '../lib/escritorio.js';
 import { porPapel, soEscritorio } from './papel.js';
 
@@ -75,6 +76,20 @@ apiRouter.use(
     req.method === 'POST' && IMPORTAR_MARKETPLACE.test(req.path) ? limiteUpload(req, res, next) : next(),
   json,
   porPapel({ escritorio: doEscritorio(marketplacesRouter), cliente: portalMarketplacesRouter }),
+);
+// Importações Personalizadas (planilha com débito e crédito digitados) — só o
+// escritório; login de cliente leva 403 antes de qualquer coisa. As duas rotas
+// que recebem arquivo passam pelo limite de envio.
+const ENVIO_PERSONALIZADA = /^\/(planilha)?\/?$/;
+apiRouter.use(
+  '/personalizadas',
+  requireAuth,
+  soEscritorio,
+  exigirEscritorio,
+  (req: Request, res: Response, next: NextFunction) =>
+    req.method === 'POST' && ENVIO_PERSONALIZADA.test(req.path) ? limiteUpload(req, res, next) : next(),
+  jsonRevisao,
+  personalizadasRouter,
 );
 apiRouter.use('/acessos', requireAuth, soEscritorio, exigirEscritorio, soEmPost(limiteConvites), json, acessosRouter);
 apiRouter.use('/equipe', requireAuth, soEscritorio, exigirEscritorio, soEmPost(limiteConvites), json, equipeRouter);

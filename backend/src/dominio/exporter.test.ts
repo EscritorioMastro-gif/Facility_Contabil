@@ -2,8 +2,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   buildDominioFile,
+  buildDominioPartidas,
   ExportError,
   type ExportLancamento,
+  type ExportPartida,
 } from './exporter.js';
 
 function lanc(over: Partial<ExportLancamento>): ExportLancamento {
@@ -195,6 +197,72 @@ describe('buildDominioFile — validação', () => {
     expect(() =>
       buildDominioFile({ ...base, conta_banco: '', lancamentos: [lanc({})] }),
     ).toThrow(/conta contábil do banco/);
+  });
+});
+
+describe('buildDominioPartidas — débito e crédito já decididos (Importações Personalizadas)', () => {
+  const cab = {
+    empresa_dominio: '168',
+    cnpj: '11222333000181',
+    periodo_inicio: '2026-07-01',
+    periodo_fim: '2026-07-31',
+    lote_numero: 1,
+  };
+  const partida = (over: Partial<ExportPartida>): ExportPartida => ({
+    data: '2026-07-10',
+    ordem: 0,
+    debito: '4105',
+    credito: '2101',
+    valor_cents: 35000,
+    hist_code: '186',
+    complemento: 'NF 1234 conta de luz',
+    ...over,
+  });
+
+  it('cada lançamento sai com o débito e o crédito informados, sem conta de banco', () => {
+    const r = buildDominioPartidas(cab, [
+      partida({}),
+      partida({ ordem: 1, data: '2026-07-05', debito: '4.110', credito: '2105', valor_cents: 200000, complemento: 'Aluguel' }),
+    ]);
+    const l = linhasDe(r);
+    expect(l).toHaveLength(6);
+    expect(l[0]).toHaveLength(55);
+    const r03 = l.filter((x) => x.startsWith('03'));
+    expect(r03.every((x) => x.length === 664)).toBe(true);
+    // em ordem de data; 03 + seq(7) + débito(7) + crédito(7) + valor(15) + histórico(7)
+    expect(r03.map((x) => [x.slice(9, 16), x.slice(16, 23), x.slice(23, 38), x.slice(38, 45)])).toEqual([
+      ['0004110', '0002105', '000000000200000', '0000186'],
+      ['0004105', '0002101', '000000000035000', '0000186'],
+    ]);
+    expect(r03[1]!.slice(45, 45 + 512).trimEnd()).toBe('NF 1234 CONTA DE LUZ');
+    expect(r.total_debito_cents).toBe(235000);
+    expect(r.total_credito_cents).toBe(235000);
+    expect(r.filename).toBe('(168) Dominio 07-2026.txt');
+  });
+
+  it('rótulo no nome do arquivo, pra não confundir com o do extrato do mesmo mês', () => {
+    expect(buildDominioPartidas({ ...cab, rotulo: 'Personalizada' }, [partida({})]).filename).toBe(
+      '(168) Dominio 07-2026 Personalizada.txt',
+    );
+    // nada que quebre o nome do arquivo no download
+    expect(buildDominioPartidas({ ...cab, rotulo: 'a/b"c' }, [partida({})]).filename).toBe('(168) Dominio 07-2026 abc.txt');
+  });
+
+  it('é o mesmo leiaute do extrato de banco: a mesma partida dá o mesmo registro', () => {
+    const banco = buildDominioFile({ ...base, lancamentos: [lanc({})] }); // saída: D 272, C 10002
+    const direto = buildDominioPartidas(base, [
+      partida({ debito: '272', credito: '10002', valor_cents: 10258, complemento: 'ELASTICO ROLICO' }),
+    ]);
+    expect(direto.content.equals(banco.content)).toBe(true);
+  });
+
+  it('recusa: sem lançamento, sem uma das contas, sem histórico, conta longa', () => {
+    expect(() => buildDominioPartidas(cab, [])).toThrow(ExportError);
+    expect(() => buildDominioPartidas(cab, [partida({ credito: '' })])).toThrow(/sem conta de débito ou de crédito/);
+    expect(() => buildDominioPartidas(cab, [partida({ debito: ' ' })])).toThrow(/sem conta de débito ou de crédito/);
+    expect(() => buildDominioPartidas(cab, [partida({ hist_code: '' })])).toThrow(/código de histórico/);
+    expect(() => buildDominioPartidas(cab, [partida({ credito: '12345678' })])).toThrow(/12345678 tem mais de 7 dígitos/);
+    expect(() => buildDominioPartidas({ ...cab, cnpj: '' }, [partida({})])).toThrow(/CNPJ/);
   });
 });
 

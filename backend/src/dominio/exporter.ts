@@ -9,6 +9,10 @@
  *   por lançamento · 99 (rodapé, 100). Sequencial GLOBAL: 02 ímpar, 03 par.
  * - Entrada  → débito no banco,  crédito na contrapartida.
  * - Saída    → débito na contrapartida, crédito no banco.
+ *
+ * Duas entradas, um leiaute só: `buildDominioFile` (extrato de banco: resolve
+ * débito/crédito pela regra acima) e `buildDominioPartidas` (módulo Importações
+ * Personalizadas: débito e crédito já vêm prontos). A primeira chama a segunda.
  */
 import { createHash } from 'node:crypto';
 import { composeComplemento, type ComplementoModo } from './complemento.js';
@@ -44,6 +48,28 @@ export type ExportResult = {
   total_debito_cents: number;
   total_credito_cents: number;
   sha256: string;
+};
+
+/** Um lançamento com as duas contas já decididas. */
+export type ExportPartida = {
+  data: string; // ISO 'YYYY-MM-DD'
+  ordem: number; // ordem de origem (0..n)
+  debito: string;
+  credito: string;
+  valor_cents: number;
+  hist_code: string;
+  /** texto do complemento do histórico, como deve sair (é só higienizado e cortado em 512) */
+  complemento: string;
+};
+
+export type ExportCabecalho = {
+  empresa_dominio: string; // clients.dominio_code
+  cnpj: string; // só dígitos (11 ou 14)
+  periodo_inicio: string; // ISO
+  periodo_fim: string; // ISO
+  lote_numero: number;
+  /** vai no nome do arquivo, depois do mês ("(168) Dominio 07-2026 <rotulo>.txt") */
+  rotulo?: string;
 };
 
 export class ExportError extends Error {
@@ -131,10 +157,56 @@ export function buildDominioFile(input: ExportInput): ExportResult {
   }
 
   const B = pad0(banco, CONTA_LEN);
-  const empresaField = pad0(empresa, CONTA_LEN);
-  const ordenado = [...lancamentos].sort(
-    (a, b) => a.data.localeCompare(b.data) || a.ordem - b.ordem,
+  return buildDominioPartidas(
+    { empresa_dominio, cnpj, periodo_inicio, periodo_fim, lote_numero },
+    lancamentos.map((t) => {
+      const C = onlyDigits(t.conta_contabil);
+      const [debito, credito] = t.direction === 'entrada' ? [B, C] : [C, B];
+      return {
+        data: t.data,
+        ordem: t.ordem,
+        debito,
+        credito,
+        valor_cents: t.valor_cents,
+        hist_code: t.hist_code,
+        complemento: composeComplemento(complemento_modo, t.descricao_raw, t.hist_complemento, t.classificacao_nome),
+      };
+    }),
   );
+}
+
+/**
+ * Monta o arquivo a partir de lançamentos com débito e crédito já decididos
+ * (Importações Personalizadas; e o fim do caminho do extrato de banco).
+ */
+export function buildDominioPartidas(cab: ExportCabecalho, partidas: ExportPartida[]): ExportResult {
+  const { periodo_inicio, periodo_fim, lote_numero } = cab;
+  if (!partidas.length) throw new ExportError('Nenhum lançamento para exportar.');
+
+  const empresa = onlyDigits(cab.empresa_dominio);
+  const cnpjD = onlyDigits(cab.cnpj);
+  if (!empresa) throw new ExportError('Cliente sem código do Domínio.');
+  if (!cnpjD) throw new ExportError('Cliente sem CNPJ/CPF.');
+
+  const semConta = partidas.filter((l) => !onlyDigits(l.debito) || !onlyDigits(l.credito));
+  if (semConta.length) {
+    throw new ExportError(`${semConta.length} lançamento(s) sem conta de débito ou de crédito.`, {
+      ordens: semConta.map((l) => l.ordem),
+    });
+  }
+  const semHist = partidas.filter((l) => !/^\d{1,7}$/.test((l.hist_code ?? '').trim()));
+  if (semHist.length) {
+    throw new ExportError(`${semHist.length} lançamento(s) sem código de histórico.`, {
+      ordens: semHist.map((l) => l.ordem),
+    });
+  }
+  const longa = partidas
+    .flatMap((l) => [onlyDigits(l.debito), onlyDigits(l.credito)])
+    .find((c) => c.length > CONTA_LEN);
+  if (longa) throw new ExportError(`A conta ${longa} tem mais de ${CONTA_LEN} dígitos.`);
+
+  const empresaField = pad0(empresa, CONTA_LEN);
+  const ordenado = [...partidas].sort((a, b) => a.data.localeCompare(b.data) || a.ordem - b.ordem);
 
   const linhas: string[] = [];
 
@@ -149,14 +221,9 @@ export function buildDominioFile(input: ExportInput): ExportResult {
 
   let totalCents = 0;
   ordenado.forEach((t, i) => {
-    const C = pad0(onlyDigits(t.conta_contabil), CONTA_LEN);
-    const [deb, cred] = t.direction === 'entrada' ? [B, C] : [C, B];
-    const compl = padR(
-      sanitize(
-        composeComplemento(complemento_modo, t.descricao_raw, t.hist_complemento, t.classificacao_nome),
-      ).replace(/ +$/, ''),
-      COMPLEMENTO_LEN,
-    );
+    const deb = pad0(onlyDigits(t.debito), CONTA_LEN);
+    const cred = pad0(onlyDigits(t.credito), CONTA_LEN);
+    const compl = padR(sanitize(t.complemento ?? '').replace(/ +$/, ''), COMPLEMENTO_LEN);
     totalCents += Math.round(Math.abs(t.valor_cents));
 
     // 02 — lançamento (165): campo de texto livre fica em branco; flag "N"
@@ -176,10 +243,11 @@ export function buildDominioFile(input: ExportInput): ExportResult {
   const content = Buffer.from(linhas.join('\r\n') + '\r\n', 'latin1');
   const mm = brDate(periodo_fim).slice(3, 5);
   const yyyy = brDate(periodo_fim).slice(6);
+  const rotulo = (cab.rotulo ?? '').replace(/[^\w -]/g, '').trim();
 
   return {
     content,
-    filename: `(${empresa}) Dominio ${mm}-${yyyy}.txt`,
+    filename: `(${empresa}) Dominio ${mm}-${yyyy}${rotulo ? ` ${rotulo}` : ''}.txt`,
     linhas: linhas.length,
     qtd_lancamentos: ordenado.length,
     total_debito_cents: totalCents,
