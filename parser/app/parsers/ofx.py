@@ -100,6 +100,12 @@ def parse_ofx(content: bytes) -> ParseResult:
     if not txns:
         warnings.append("nenhuma transação <STMTTRN> encontrada no OFX")
 
+    # Bradesco: o dia do Pix no fim da descrição sai (o lançamento já tem a data)
+    from .bradesco import eh_codigo_bradesco, sem_dia_no_fim
+
+    if eh_codigo_bradesco(bank_id):
+        sem_dia_no_fim(txns)
+
     # Período = min/max das datas das transações (é o que o cabeçalho Domínio usa).
     # DTSTART/DTEND só entram se não houver transação nenhuma.
     dt_start = min(seen_dates) if seen_dates else declared_start

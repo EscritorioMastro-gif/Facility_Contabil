@@ -890,8 +890,25 @@ def _result(text: str, txns: list[NormalizedTransaction], seen: list[date]) -> P
 
 
 def parse_pdf(content: bytes, password: str | None = None) -> ParseResult:
+    from .bradesco import eh_extrato_bradesco, sem_dia_no_fim, sem_ultimos_lancamentos
+
     text, palavras = _ler_pdf(content, password)
-    return _com_titular(_parse_pdf_lido(content, password, text, palavras), text)
+    bradesco = eh_extrato_bradesco(text)
+    r: ParseResult | None = None
+    if bradesco:
+        # "Últimos Lançamentos" (depois do Total) não é do período — só corta se
+        # antes dela houver lançamento (o extrato não é só essa seção)
+        corte = sem_ultimos_lancamentos(text, palavras)
+        if corte:
+            lido = _parse_pdf_lido(content, password, *corte)
+            if lido.transactions:
+                text, palavras, r = corte[0], corte[1], lido
+    if r is None:
+        r = _parse_pdf_lido(content, password, text, palavras)
+    # Bradesco: o dia do Pix no fim da descrição sai (o lançamento já tem a data)
+    if bradesco:
+        sem_dia_no_fim(r.transactions)
+    return _com_titular(r, text)
 
 
 def _com_titular(r: ParseResult, text: str) -> ParseResult:
