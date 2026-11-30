@@ -222,6 +222,38 @@ def test_mesma_coluna_com_duas_funcoes_e_erro():
         parse_planilha(controle_xlsx(), ExcelMapeamento(**{**MAPA, "historico": [1, 3]}))
 
 
+def test_sem_despesa_e_fornecedor_o_raw_fica_como_antes():
+    r = parse_planilha(controle_xlsx(), ExcelMapeamento(**MAPA))
+    assert set(r.transactions[1].raw) == {"linha", "aba"}
+
+
+def test_planilha_despesa_x_fornecedor_leva_o_texto_das_duas_colunas():
+    # B = Despesa (o "histórico" da planilha), C = Fornecedor, E (saldo) como histórico
+    mapa = dict(aba=0, data=0, valor=3, historico=[4], despesa=1, fornecedor=2)
+    r = parse_planilha(controle_xlsx(), ExcelMapeamento(**mapa))
+    por_linha = {t.raw["linha"]: t for t in r.transactions}
+    assert (por_linha[6].raw["despesa"], por_linha[6].raw["fornecedor"]) == ("Pix fornecedor", "Fornecedor B")
+    assert (por_linha[9].raw["despesa"], por_linha[9].raw["fornecedor"]) == ("Aluguel", "Imobiliária C")
+    # célula vazia → texto vazio (a API deixa a conta pendente pra Revisão)
+    assert (por_linha[11].raw["despesa"], por_linha[11].raw["fornecedor"]) == ("", "")
+    # o sinal continua só dizendo entrada/saída
+    assert por_linha[6].direction == "saida" and por_linha[5].direction == "entrada"
+
+
+def test_despesa_sem_fornecedor_e_erro():
+    with pytest.raises(PlanilhaInvalidaError, match="as duas"):
+        parse_planilha(controle_xlsx(), ExcelMapeamento(**{**MAPA, "historico": [1], "despesa": 2}))
+
+
+def test_despesa_na_mesma_coluna_de_outra_funcao_e_erro():
+    with pytest.raises(PlanilhaInvalidaError, match="uma função"):
+        parse_planilha(controle_xlsx(), ExcelMapeamento(**{**MAPA, "despesa": 1, "fornecedor": 4}))
+    with pytest.raises(PlanilhaInvalidaError, match="uma função"):
+        parse_planilha(
+            controle_xlsx(), ExcelMapeamento(**{**MAPA, "historico": [1], "despesa": 2, "fornecedor": 2})
+        )
+
+
 def test_arquivo_que_nao_e_planilha():
     with pytest.raises(PlanilhaInvalidaError, match="não é uma planilha Excel"):
         ler_planilha(b"Data;Valor\n01/08/2026;10,00\n")

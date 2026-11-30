@@ -39,15 +39,28 @@ export const excelMapeamentoSchema = z
     data: coluna,
     valor: coluna,
     historico: z.array(coluna).min(1, 'escolha a coluna do histórico').max(MAX_COLUNAS),
+    /** planilha despesa × fornecedor (migration 0036): coluna da conta de despesa
+     *  (débito) e do fornecedor (crédito) — as duas ou nenhuma */
+    despesa: coluna.nullish().transform((v) => v ?? undefined),
+    fornecedor: coluna.nullish().transform((v) => v ?? undefined),
     /** linhas da planilha (1 = primeira) que o operador tirou da importação */
     excluir: z.array(z.number().int().min(1)).max(20_000).default([]),
   })
+  .refine((m) => {
+    const usadas = [m.data, m.valor, ...m.historico, m.despesa, m.fornecedor].filter((c) => c !== undefined);
+    return new Set(usadas).size === usadas.length;
+  }, 'cada coluna só pode ter uma função (Data, Valor, Histórico, Despesa ou Fornecedor)')
   .refine(
-    (m) => m.data !== m.valor && !m.historico.includes(m.data) && !m.historico.includes(m.valor),
-    'cada coluna só pode ter uma função (Data, Valor ou Histórico)',
+    (m) => (m.despesa === undefined) === (m.fornecedor === undefined),
+    'escolha a coluna da Despesa e a do Fornecedor (as duas)',
   );
 
 export type ExcelMapeamento = z.infer<typeof excelMapeamentoSchema>;
+
+/** Planilha despesa × fornecedor: D despesa, C fornecedor — sem conta de banco. */
+export function ehDespesaFornecedor(m: Partial<Pick<ExcelMapeamento, 'despesa' | 'fornecedor'>> | null | undefined): boolean {
+  return m?.despesa != null && m?.fornecedor != null;
+}
 
 /** Campo JSON dentro do multipart. */
 const json = z.string().transform((s, ctx) => {
@@ -65,10 +78,23 @@ export const lerPlanilhaSchema = z.object({
   aba: z.coerce.number().int().min(0).max(255).optional(),
 });
 
-/** POST /api/statements/excel — mesmo cabeçalho da importação + as colunas escolhidas. */
-export const createStatementExcelSchema = createStatementSchema.omit({ pdf_password: true }).extend({
-  mapeamento: json.pipe(excelMapeamentoSchema),
-});
+/** POST /api/statements/excel — mesmo cabeçalho da importação + as colunas escolhidas.
+ *  Planilha despesa × fornecedor não usa conta de banco: aí ela é opcional. */
+export const createStatementExcelSchema = createStatementSchema
+  .omit({ pdf_password: true })
+  .extend({
+    banco_conta_contabil: z.preprocess((v) => (typeof v === 'string' && !v.trim() ? undefined : v), conta.optional()),
+    mapeamento: json.pipe(excelMapeamentoSchema),
+  })
+  .superRefine((dto, ctx) => {
+    if (!dto.banco_conta_contabil && !ehDespesaFornecedor(dto.mapeamento)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['banco_conta_contabil'],
+        message: 'conta contábil obrigatória',
+      });
+    }
+  });
 
 /** POST /api/statements/classificar — só o essencial; conta do banco e hist
  *  ficam pra quando o extrato for "puxado" pro módulo Importação. */
@@ -118,6 +144,8 @@ const contaOpt = z
 export const transactionUpdateSchema = z.object({
   id: z.string().uuid(),
   conta_contabil: contaOpt.optional().default(null),
+  /** planilha despesa × fornecedor: conta debitada. Sem o campo, o banco mantém a que está. */
+  conta_despesa: contaOpt.optional(),
   hist_code: z
     .string()
     .trim()

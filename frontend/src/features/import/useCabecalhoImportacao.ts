@@ -100,6 +100,8 @@ export function useCabecalhoImportacao() {
     saldoInicialNum: parseMoney(saldoInicial),
     /** cliente e conta do banco escolhidos */
     completo: !!clientId && !!contaBanco.trim(),
+    /** o cliente tem várias contas (despesa × fornecedor) no cadastro — migration 0036 */
+    contasDespesa: selected?.contas_despesa ?? [],
     dados,
   };
 }

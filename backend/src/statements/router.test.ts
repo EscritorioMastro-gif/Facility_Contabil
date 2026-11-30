@@ -553,6 +553,111 @@ describe('POST /statements/excel', () => {
   });
 });
 
+describe('POST /statements/excel — planilha despesa × fornecedor (migration 0036)', () => {
+  // B = histórico, C = Despesa, D = Fornecedor, E = valor
+  const MAPA_DF = { aba: 0, data: 0, valor: 4, historico: [1], despesa: 2, fornecedor: 3, excluir: [] };
+  const CONTAS = [
+    { conta: '4105', nome: 'Energia Elétrica' },
+    { conta: '4110', nome: 'Aluguel' },
+  ];
+  const lidos = {
+    ...parseResult,
+    format: 'xlsx' as const,
+    bank_id: null,
+    account_id: null,
+    titular_doc: null,
+    transactions: [
+      // nome igual ao do cadastro (sem acento e em maiúsculas também vale) + fornecedor da memória
+      { date: '2026-07-02', description: 'NF 10', amount_cents: 35000, direction: 'saida' as const, raw: { linha: 2, despesa: 'ENERGIA ELETRICA', fornecedor: 'CEMIG' } },
+      // código na célula + fornecedor com código
+      { date: '2026-07-03', description: 'NF 11', amount_cents: 200000, direction: 'entrada' as const, raw: { linha: 3, despesa: '4110 - Aluguel', fornecedor: '2105' } },
+      // despesa que não está no cadastro + fornecedor que a memória não conhece
+      { date: '2026-07-04', description: 'NF 12', amount_cents: 1500, direction: 'saida' as const, raw: { linha: 4, despesa: 'Material', fornecedor: 'KALUNGA' } },
+    ],
+  };
+
+  function importar(app: express.Express, opts: { banco?: string; mapeamento?: unknown } = {}) {
+    return request(app)
+      .post('/statements/excel')
+      .field('client_id', CLIENTE)
+      .field('banco_conta_contabil', opts.banco ?? '')
+      .field('confirmo_empresa', 'true')
+      .field('mapeamento', JSON.stringify(opts.mapeamento ?? MAPA_DF))
+      .attach('file', Buffer.from('PK'), 'despesas.xlsx');
+  }
+
+  function appDespesas() {
+    return appWith(
+      handlerFor({
+        'clients.select': () => ({
+          id: 'c1',
+          razao_social: 'EMPRESA C1',
+          cnpj: '11222333000181',
+          saldo_inicial: '0',
+          contas_despesa: CONTAS,
+        }),
+        mapping_rules: () => [
+          { id: 'r1', direction: 'saida', match_type: 'exact', pattern: 'CEMIG', conta_contabil: '2101', hist_code: '186', hist_complemento_template: null, prioridade: 50, hits: 3 },
+        ],
+        'statements.insert': () => ({ id: 's1' }),
+        'statements.update': (op) => ({ id: 's1', status: 'revisao', ...(op.payload as object) }),
+        'transactions.insert': () => null,
+        'transactions.select': () => [],
+      }),
+    );
+  }
+
+  it('sem conta do banco: despesa pelo cadastro (nome ou código), fornecedor pela memória ou código', async () => {
+    mockedParserExcel.mockResolvedValue(lidos);
+    const { app, ops } = appDespesas();
+    const res = await importar(app);
+    expect(res.status).toBe(201);
+    expect(mockedParserExcel).toHaveBeenCalledWith(expect.anything(), MAPA_DF);
+
+    const insert = ops.find((o) => o.table === 'statements' && o.verb === 'insert');
+    expect(insert?.payload).toMatchObject({ banco_conta_contabil: null, excel_mapeamento: MAPA_DF });
+
+    const rows = ops.find((o) => o.table === 'transactions' && o.verb === 'insert')?.payload as Array<Record<string, unknown>>;
+    expect(rows.map((r) => [r.conta_despesa, r.conta_contabil, r.planilha_despesa, r.planilha_fornecedor, r.origem_preenchimento])).toEqual([
+      ['4105', '2101', 'ENERGIA ELETRICA', 'CEMIG', 'memoria'],
+      ['4110', '2105', '4110 - Aluguel', '2105', 'vazio'],
+      [null, null, 'Material', 'KALUNGA', 'vazio'],
+    ]);
+  });
+
+  it('planilha comum de cliente com várias contas continua pedindo a conta do banco', async () => {
+    const { app, ops } = appDespesas();
+    const res = await importar(app, { mapeamento: MAPA });
+    expect(res.status).toBe(400);
+    expect(JSON.stringify(res.body)).toMatch(/banco_conta_contabil/);
+    expect(ops.some((o) => o.table === 'statements')).toBe(false);
+  });
+
+  it('Despesa sem Fornecedor (ou na mesma coluna de outra função) é recusado antes de criar o extrato', async () => {
+    const { app, ops } = appDespesas();
+    for (const m of [
+      { ...MAPA_DF, fornecedor: undefined },
+      { ...MAPA_DF, despesa: 1 }, // mesma coluna do histórico
+      { ...MAPA_DF, fornecedor: 2 }, // mesma coluna da despesa
+    ]) {
+      const res = await importar(app, { banco: '10002', mapeamento: m });
+      expect(res.status, JSON.stringify(m)).toBe(400);
+    }
+    expect(ops.some((o) => o.table === 'statements')).toBe(false);
+    expect(mockedParserExcel).not.toHaveBeenCalled();
+  });
+
+  it('planilha comum de cliente com várias contas: segue a regra do banco, sem os campos novos', async () => {
+    mockedParserExcel.mockResolvedValue({ ...lidos, transactions: lidos.transactions.slice(0, 1) });
+    const { app, ops } = appDespesas();
+    const res = await importar(app, { banco: '10002', mapeamento: MAPA });
+    expect(res.status).toBe(201);
+    const [row] = ops.find((o) => o.table === 'transactions' && o.verb === 'insert')?.payload as Array<Record<string, unknown>>;
+    expect(row).not.toHaveProperty('conta_despesa');
+    expect(row).not.toHaveProperty('planilha_fornecedor');
+  });
+});
+
 describe('POST /statements/classificar', () => {
   it('sobe o arquivo sem conta do banco, cria com origem_modulo=classificacao', async () => {
     mockedParser.mockResolvedValue(parseResult);
@@ -864,6 +969,77 @@ describe('POST /statements/:id/export', () => {
     expect(storageOps[0]).toMatchObject({ bucket: 'exports', action: 'upload' });
   });
 
+  describe('planilha despesa × fornecedor (migration 0036)', () => {
+    const stmtDF = {
+      ...stmtRow,
+      banco_conta_contabil: null,
+      excel_mapeamento: { aba: 0, data: 0, valor: 4, historico: [1], despesa: 2, fornecedor: 3, excluir: [] },
+    };
+    const txn = (over: Record<string, unknown>) => ({
+      ordem: 0,
+      data: '2026-07-10',
+      direction: 'saida',
+      valor: '350.00',
+      conta_contabil: '2101',
+      conta_despesa: '4105',
+      hist_code: '186',
+      descricao_raw: 'NF 10',
+      hist_complemento: '',
+      ignorado: false,
+      ...over,
+    });
+
+    function appDF(txns: unknown[]) {
+      const { client, rpcOps, ops } = makeFakeSupabase(
+        handlerFor({
+          'statements.select': () => stmtDF,
+          'transactions.select': () => txns,
+          'export_files.insert': () => null,
+          'statements.update': () => ({ id: 's1', status: 'gerado' }),
+        }),
+        () => ({ error: null }),
+        () => ({ data: { atualizado: true, saldo: 1, ate: '2026-07-31' }, error: null }),
+      );
+      const app = express();
+      app.use((req, _res, next) => {
+        req.auth = { userId: 'u1', email: 'a@b.com', token: 't' };
+        req.escritorioId = 'esc-1';
+        req.supabase = client;
+        next();
+      });
+      app.use('/statements', statementsRouter);
+      app.use(errorHandler);
+      return { app, rpcOps, ops };
+    }
+
+    it('débito na despesa e crédito no fornecedor, entrada ou saída, sem banco e sem mexer no saldo', async () => {
+      const { app, rpcOps, ops } = appDF([
+        txn({}),
+        txn({ ordem: 1, direction: 'entrada', valor: '20.00', conta_despesa: '4110', conta_contabil: '2105' }),
+      ]);
+      const res = await request(app).post('/statements/s1/export');
+      expect(res.status).toBe(200);
+      const body = res.body instanceof Buffer ? res.body : Buffer.from(res.text, 'latin1');
+      const r03 = body.toString('latin1').split('\r\n').filter((l) => l.startsWith('03'));
+      // 03 + seq(7) + débito(7) + crédito(7)
+      expect(r03.map((l) => [l.slice(9, 16), l.slice(16, 23)])).toEqual([
+        ['0004105', '0002101'],
+        ['0004110', '0002105'],
+      ]);
+      expect(ops.some((o) => o.table === 'export_files' && o.verb === 'insert')).toBe(true);
+      expect(rpcOps.some((o) => o.fn === 'avancar_saldo_cliente')).toBe(false);
+      expect(res.headers['x-saldo-cliente']).toBeUndefined();
+    });
+
+    it('400 com a linha que ainda está sem despesa', async () => {
+      const { app } = appDF([txn({}), txn({ ordem: 1, conta_despesa: null })]);
+      const res = await request(app).post('/statements/s1/export');
+      expect(res.status).toBe(400);
+      expect(res.body.error).toMatch(/sem conta da despesa/);
+      expect(res.body.details.ordens).toEqual([1]);
+    });
+  });
+
   it('400 quando há lançamento sem conta/histórico', async () => {
     const { app } = appWith(
       handlerFor({
@@ -1056,6 +1232,52 @@ describe('PATCH /statements/:id/transactions', () => {
     const { app } = appWithRpc(0, []);
     const res = await request(app).patch('/statements/s1/transactions').send({ updates: [] });
     expect(res.status).toBe(400);
+  });
+
+  it('conta da despesa só vai pro banco quando a tela manda (sem o campo, mantém a que está)', async () => {
+    const { app, rpcOps } = appWithRpc(2, []);
+    await request(app)
+      .patch('/statements/s1/transactions')
+      .send({
+        updates: [
+          { id: U1, conta_contabil: '2101', conta_despesa: '4.105' },
+          { id: U2, conta_contabil: '2101' },
+        ],
+      });
+    const sent = rpcOps[0]?.args.p_updates as Array<Record<string, unknown>>;
+    expect(sent[0]).toMatchObject({ conta_despesa: '4105' });
+    expect(sent[1]).not.toHaveProperty('conta_despesa');
+  });
+
+  it('planilha despesa × fornecedor: a memória aprende a conta pelo nome do fornecedor', async () => {
+    const txns = [
+      { id: U1, ordem: 0, direction: 'saida', valor: '350.00', ignorado: false, descricao_raw: 'NF 10 - energia', planilha_fornecedor: 'Cemig ', conta_contabil: '2101', hist_code: '186' },
+      { id: U2, ordem: 1, direction: 'saida', valor: '10.00', ignorado: false, descricao_raw: 'TARIFA', planilha_fornecedor: null, conta_contabil: '5001', hist_code: '186' },
+    ];
+    const { client, rpcOps } = makeFakeSupabase(
+      (op) => {
+        if (op.table === 'transactions') return { data: txns, error: null };
+        // o extrato conhece o cliente: é dele a memória que aprende
+        if (op.table === 'statements') return { data: { id: 's1', client_id: 'c1', saldo_inicial: '0' }, error: null };
+        return { data: null, error: null };
+      },
+      () => ({ error: null }),
+      () => ({ data: 2, error: null }),
+    );
+    const app = express();
+    app.use(express.json());
+    app.use((req, _res, next) => {
+      req.auth = { userId: 'u1', email: 'a@b.com', token: 't' };
+      req.escritorioId = 'esc-1';
+      req.supabase = client;
+      next();
+    });
+    app.use('/statements', statementsRouter);
+    app.use(errorHandler);
+    const res = await request(app).patch('/statements/s1/transactions').send({ updates: [{ id: U1, conta_contabil: '2101' }] });
+    expect(res.status).toBe(200);
+    const learn = rpcOps.find((o) => o.fn === 'learn_classifications');
+    expect((learn?.args.p_rows as Array<{ pattern: string }>).map((r) => r.pattern)).toEqual(['CEMIG', 'TARIFA']);
   });
 
   it('limpa a conta contábil (string vazia -> null)', async () => {

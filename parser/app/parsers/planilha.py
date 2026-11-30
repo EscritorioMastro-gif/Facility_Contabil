@@ -411,12 +411,18 @@ def _lista(ns: list[int], limite: int = 15) -> str:
 
 
 def parse_planilha(content: bytes, mapa: ExcelMapeamento) -> ParseResult:
-    if mapa.data == mapa.valor or mapa.data in mapa.historico or mapa.valor in mapa.historico:
-        raise PlanilhaInvalidaError("cada coluna só pode ter uma função (Data, Valor ou Histórico)")
+    extras = [c for c in (mapa.despesa, mapa.fornecedor) if c is not None]
+    usadas = [mapa.data, mapa.valor, *set(mapa.historico), *extras]
+    if len(set(usadas)) != len(usadas):
+        raise PlanilhaInvalidaError(
+            "cada coluna só pode ter uma função (Data, Valor, Histórico, Despesa ou Fornecedor)"
+        )
+    if (mapa.despesa is None) != (mapa.fornecedor is None):
+        raise PlanilhaInvalidaError("escolha a coluna da Despesa e a do Fornecedor (as duas)")
 
     formato, abas, idx, matriz, epoch1904, mesclas = _abrir(content, mapa.aba, estrita=True)
     largura = min(max((len(r) for r in matriz), default=0), MAX_COLUNAS)
-    maior = max(mapa.data, mapa.valor, *mapa.historico)
+    maior = max(mapa.data, mapa.valor, *mapa.historico, *extras)
     if maior >= largura:
         raise PlanilhaInvalidaError(f"a coluna {letra_coluna(maior)} não existe na aba \"{abas[idx].nome}\"")
     _aplicar_mesclas(matriz, mesclas)
@@ -458,13 +464,18 @@ def parse_planilha(content: bytes, mapa: ExcelMapeamento) -> ParseResult:
         descricao = " - ".join(partes)
         if not descricao:
             sem_historico.append(n)
+        raw: dict[str, object] = {"linha": n, "aba": abas[idx].nome}
+        if mapa.despesa is not None and mapa.fornecedor is not None:
+            cdesp, cforn = celula(bruta, mapa.despesa), celula(bruta, mapa.fornecedor)
+            raw["despesa"] = cdesp.t if cdesp else ""
+            raw["fornecedor"] = cforn.t if cforn else ""
         txns.append(
             NormalizedTransaction(
                 date=d,
                 description=descricao,
                 amount_cents=abs(v),
                 direction="saida" if v < 0 else "entrada",
-                raw={"linha": n, "aba": abas[idx].nome},
+                raw=raw,
             )
         )
         datas.append(date.fromisoformat(d))

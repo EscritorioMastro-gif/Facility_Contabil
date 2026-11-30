@@ -6,6 +6,7 @@ import { SaldoReconciliacao } from '@/features/statements/SaldoReconciliacao';
 import { IconSetaDireita, IconSetaEsquerda } from '@/components/icons';
 import { Etapas, PageHeader } from '@/components/ui';
 import { ETAPAS_IMPORTACAO } from '@/lib/etapas';
+import { ehDespesaFornecedor } from '@/features/clients/contasDespesa';
 
 /** Tela depois de ler o arquivo: resumo, conferência do saldo, avisos e lançamentos → Revisão. */
 export function ResultadoImportacao({
@@ -30,6 +31,10 @@ export function ResultadoImportacao({
   const porMemoria = result.transactions.filter(
     (t) => t.origem_preenchimento === 'memoria' || t.origem_preenchimento === 'conferir',
   ).length;
+  // planilha despesa × fornecedor: não tem saldo de banco pra conferir
+  const despesaFornecedor = ehDespesaFornecedor(result.statement.excel_mapeamento);
+  const comDespesa = result.transactions.filter((t) => t.conta_despesa).length;
+  const comFornecedor = result.transactions.filter((t) => t.conta_contabil).length;
 
   return (
     <section className="space-y-6">
@@ -56,14 +61,28 @@ export function ResultadoImportacao({
 
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_24rem]">
         <div className="space-y-3 lg:order-2">
-          <SaldoReconciliacao
-            transactions={result.transactions}
-            saldoInicial={saldoInicial}
-            onSaldoInicial={(v) => {
-              onSaldoInicial(v);
-              headerMut.mutate({ saldo_inicial: v.toFixed(2) });
-            }}
-          />
+          {despesaFornecedor ? (
+            <div className="card space-y-2 p-5 text-sm text-slate-600">
+              <p className="card-title">Despesas × fornecedores</p>
+              <p>
+                Cada lançamento vai a <b>débito</b> da despesa e a <b>crédito</b> do fornecedor — sem conta do banco
+                e sem mexer no saldo do cliente.
+              </p>
+              <p>
+                <b>{comDespesa}</b> de {result.transactions.length} já com a despesa do cadastro ·{' '}
+                <b>{comFornecedor}</b> com a conta do fornecedor. O resto você escolhe na Revisão.
+              </p>
+            </div>
+          ) : (
+            <SaldoReconciliacao
+              transactions={result.transactions}
+              saldoInicial={saldoInicial}
+              onSaldoInicial={(v) => {
+                onSaldoInicial(v);
+                headerMut.mutate({ saldo_inicial: v.toFixed(2) });
+              }}
+            />
+          )}
           {porMemoria > 0 && (
             <p className="alert alert-success">
               {porMemoria} lançamento{porMemoria > 1 ? 's já vieram' : ' já veio'} preenchido
@@ -83,7 +102,11 @@ export function ResultadoImportacao({
         </div>
 
         <div className="min-w-0 lg:order-1">
-          <TransactionsTable transactions={result.transactions} readOnly saldoInicial={saldoInicial} />
+          <TransactionsTable
+            transactions={result.transactions}
+            readOnly
+            saldoInicial={despesaFornecedor ? undefined : saldoInicial}
+          />
         </div>
       </div>
     </section>

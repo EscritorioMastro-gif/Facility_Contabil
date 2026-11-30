@@ -4,6 +4,8 @@ export type Client = {
   cnpj: string;
   dominio_code: string;
   banco_conta_contabil: string | null;
+  /** várias contas (despesa × fornecedor) — só pra importação Excel (migration 0036) */
+  contas_despesa?: ContaDespesa[];
   hist_code_entrada: string;
   hist_code_saida: string;
   conta_width: number;
@@ -23,6 +25,7 @@ export type ClientInput = {
   cnpj: string;
   dominio_code: string;
   banco_conta_contabil?: string | null;
+  contas_despesa?: ContaDespesa[];
   hist_code_entrada?: string;
   hist_code_saida?: string;
   conta_width?: number;
@@ -30,6 +33,9 @@ export type ClientInput = {
   ativo?: boolean;
   observacoes?: string | null;
 };
+
+/** Conta de despesa da empresa (planilha despesa × fornecedor): débito no Domínio. */
+export type ContaDespesa = { conta: string; nome: string };
 
 export type Direction = 'entrada' | 'saida';
 export type StatementStatus = 'parsing' | 'classificacao' | 'revisao' | 'gerado' | 'erro';
@@ -42,6 +48,9 @@ export type ExcelMapeamento = {
   data: number;
   valor: number;
   historico: number[];
+  /** planilha despesa × fornecedor: coluna da despesa (débito) e do fornecedor (crédito) — as duas ou nenhuma */
+  despesa?: number;
+  fornecedor?: number;
   /** linhas da planilha (1 = primeira) tiradas da importação */
   excluir: number[];
 };
@@ -115,6 +124,11 @@ export type Transaction = {
   valor: string; // numeric vem como string do PostgREST
   direction: Direction;
   conta_contabil: string | null;
+  /** planilha despesa × fornecedor: conta debitada (despesa); conta_contabil é o fornecedor */
+  conta_despesa?: string | null;
+  /** texto das colunas Despesa e Fornecedor da planilha, como veio do Excel */
+  planilha_despesa?: string | null;
+  planilha_fornecedor?: string | null;
   hist_code: string | null;
   hist_complemento: string | null;
   cod_complemento_hist: string;

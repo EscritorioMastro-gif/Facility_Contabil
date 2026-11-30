@@ -3,8 +3,10 @@ import { Paginacao, usePaginacao } from '@/components/Paginacao';
 import { TabelaRolavel } from '@/components/TabelaRolavel';
 import { Segmented, Vazio } from '@/components/ui';
 import { formatDate, formatMoney } from '@/lib/format';
-import type { Planilha } from '@/lib/types';
+import type { ContaDespesa, Planilha } from '@/lib/types';
+import { contaDaDespesa } from '@/features/clients/contasDespesa';
 import {
+  comDespesaFornecedor,
   definirFuncao,
   funcaoDa,
   incluida,
@@ -27,6 +29,7 @@ export function MapeamentoPlanilha({
   linhas,
   invertidas,
   onInverter,
+  contasDespesa = [],
 }: {
   planilha: Planilha;
   colunas: Colunas;
@@ -35,7 +38,11 @@ export function MapeamentoPlanilha({
   linhas: LinhaLida[];
   invertidas: ReadonlySet<number>;
   onInverter: (n: number) => void;
+  /** várias contas do cadastro: libera as funções Despesa e Fornecedor */
+  contasDespesa?: ContaDespesa[];
 }) {
+  const podeDespesa = contasDespesa.length > 0 || colunas.despesa != null || colunas.fornecedor != null;
+  const par = comDespesaFornecedor(colunas);
   const [filtro, setFiltro] = useState<Filtro>('todas');
 
   const cols = useMemo(() => Array.from({ length: planilha.colunas }, (_, i) => i), [planilha.colunas]);
@@ -122,6 +129,8 @@ export function MapeamentoPlanilha({
                       <option value="data">Data</option>
                       <option value="valor">Valor</option>
                       <option value="historico">Histórico</option>
+                      {podeDespesa && <option value="despesa">Despesa (débito)</option>}
+                      {podeDespesa && <option value="fornecedor">Fornecedor (crédito)</option>}
                     </select>
                   </th>
                 );
@@ -145,7 +154,11 @@ export function MapeamentoPlanilha({
                   </td>
                   <td className="px-2 py-1.5 text-right text-xs tabular-nums text-slate-400">{l.n}</td>
                   <td className="whitespace-nowrap px-3 py-1.5">
-                    {lendo ? <Resultado l={l} vai={vai} /> : <span className="text-slate-300">—</span>}
+                    {lendo ? (
+                      <Resultado l={l} vai={vai} contas={par ? contasDespesa : null} />
+                    ) : (
+                      <span className="text-slate-300">—</span>
+                    )}
                   </td>
                   {cols.map((i) => (
                     <td
@@ -176,7 +189,7 @@ export function MapeamentoPlanilha({
   );
 }
 
-function Resultado({ l, vai }: { l: LinhaLida; vai: boolean }) {
+function Resultado({ l, vai, contas }: { l: LinhaLida; vai: boolean; contas: ContaDespesa[] | null }) {
   if (l.situacao === 'sem_data') return <span className="text-xs">fora · sem data</span>;
   if (l.situacao === 'sem_valor') return <span className="text-xs">fora · sem valor</span>;
   if (l.situacao === 'valor_zero') return <span className="text-xs">fora · valor zero</span>;
@@ -193,6 +206,35 @@ function Resultado({ l, vai }: { l: LinhaLida; vai: boolean }) {
     );
   }
   const saida = l.valor! < 0;
+  if (contas) {
+    // planilha despesa × fornecedor: D despesa, C fornecedor, entrada ou saída
+    const conta = contaDaDespesa(contas, l.despesa);
+    return (
+      <>
+        <span className="tabular-nums text-slate-500">{formatDate(l.data!)}</span>{' '}
+        <span className="chip chip-brand tabular-nums">{formatMoney(Math.abs(l.valor!))}</span>{' '}
+        {conta ? (
+          <span className="font-mono text-xs text-slate-600" title={l.despesa}>
+            D {conta}
+          </span>
+        ) : (
+          <span
+            className="chip chip-amber"
+            title={
+              l.despesa
+                ? `"${l.despesa}" não bate com nenhuma conta do cadastro — escolha na Revisão`
+                : 'Sem despesa na planilha — escolha na Revisão'
+            }
+          >
+            D ?
+          </span>
+        )}{' '}
+        <span className="text-xs text-slate-500" title={l.fornecedor}>
+          · C {l.fornecedor ? l.fornecedor.slice(0, 18) : '?'}
+        </span>
+      </>
+    );
+  }
   return (
     <>
       <span className="tabular-nums text-slate-500">{formatDate(l.data!)}</span>{' '}

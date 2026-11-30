@@ -2,8 +2,10 @@ import { formatMoney } from '@/lib/format';
 import { origemDoSaldo } from '@/features/clients/saldo';
 import type { CabecalhoImportacao } from './useCabecalhoImportacao';
 
-/** Campos do cabeçalho da importação: cliente, conta do banco, lote, históricos e saldo inicial. */
-export function CamposCabecalho({ cab }: { cab: CabecalhoImportacao }) {
+/** Campos do cabeçalho da importação: cliente, conta do banco, lote, históricos e saldo inicial.
+ *  `bancoOpcional`: importação Excel de cliente com várias contas — a planilha
+ *  despesa × fornecedor não usa a conta do banco. */
+export function CamposCabecalho({ cab, bancoOpcional = false }: { cab: CabecalhoImportacao; bancoOpcional?: boolean }) {
   const { selected } = cab;
   return (
     <>
@@ -26,8 +28,15 @@ export function CamposCabecalho({ cab }: { cab: CabecalhoImportacao }) {
             </option>
           ))}
         </select>
-        {selected && !selected.banco_conta_contabil && (
+        {selected && !selected.banco_conta_contabil && !bancoOpcional && (
           <p className="hint text-amber-700">Esse cliente ainda não tem conta do banco no cadastro — digite abaixo.</p>
+        )}
+        {bancoOpcional && (
+          <p className="hint">
+            Esse cliente tem {cab.contasDespesa.length} conta{cab.contasDespesa.length > 1 ? 's' : ''} de despesa no
+            cadastro: planilha de despesas × fornecedores não precisa da conta do banco (na próxima tela, marque as
+            colunas <b>Despesa</b> e <b>Fornecedor</b>).
+          </p>
         )}
       </div>
 
@@ -41,8 +50,8 @@ export function CamposCabecalho({ cab }: { cab: CabecalhoImportacao }) {
             className="input input-mono"
             value={cab.contaBanco}
             onChange={(e) => cab.setContaBanco(e.target.value)}
-            placeholder="ex: 10002"
-            required
+            placeholder={bancoOpcional ? 'opcional' : 'ex: 10002'}
+            required={!bancoOpcional}
           />
         </div>
         <div className="col-span-2 sm:col-span-1">

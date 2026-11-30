@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import { formatDate, formatMoney } from '@/lib/format';
-import type { ComplementoModo, Transaction } from '@/lib/types';
+import type { ComplementoModo, ContaDespesa, Transaction } from '@/lib/types';
 import { composeComplemento } from './complemento';
 import type { RowDraft } from './useRevisaoDraft';
 
@@ -10,12 +10,18 @@ export const TransactionRow = memo(function TransactionRow({
   onPatch,
   complementoModo,
   classificacaoNome,
+  contasDespesa,
+  onDespesa,
 }: {
   txn: Transaction;
   draft: RowDraft;
   onPatch: (patch: Partial<RowDraft>) => void;
   complementoModo: ComplementoModo;
   classificacaoNome?: string | null;
+  /** planilha despesa × fornecedor: as contas de despesa do cadastro (coluna Despesa no lugar da Classificação) */
+  contasDespesa?: ContaDespesa[] | null;
+  /** escolheu a despesa desta linha (a tela repete nas outras com o mesmo texto da planilha) */
+  onDespesa?: (conta: string) => void;
 }) {
   const ign = draft.ignorado;
   const cents = Math.round(Number(txn.valor) * 100);
@@ -50,9 +56,38 @@ export const TransactionRow = memo(function TransactionRow({
           {txn.direction === 'entrada' ? 'ent' : 'saí'}
         </span>
       </td>
-      <td className="max-w-[9rem] truncate px-2 py-1 text-[11px] text-slate-500" title={classificacaoNome ?? ''}>
-        {classificacaoNome || <span className="text-slate-300">—</span>}
-      </td>
+      {contasDespesa ? (
+        <td className="px-1 py-1">
+          <select
+            className={`input h-8 w-44 rounded-lg px-2 py-1 text-xs disabled:bg-slate-100 ${
+              !ign && !draft.conta_despesa ? 'border-amber-300 bg-amber-50/40' : 'font-mono'
+            }`}
+            aria-label={`Despesa (débito) — ${txn.descricao_raw}`}
+            value={draft.conta_despesa}
+            disabled={ign}
+            onChange={(e) => (onDespesa ? onDespesa(e.target.value) : onPatch({ conta_despesa: e.target.value }))}
+          >
+            <option value="">escolha a despesa…</option>
+            {contasDespesa.map((c) => (
+              <option key={c.conta} value={c.conta}>
+                {c.conta} — {c.nome}
+              </option>
+            ))}
+            {draft.conta_despesa && !contasDespesa.some((c) => c.conta === draft.conta_despesa) && (
+              <option value={draft.conta_despesa}>{draft.conta_despesa} (fora do cadastro)</option>
+            )}
+          </select>
+          {txn.planilha_despesa && (
+            <span className="mt-0.5 block max-w-[11rem] truncate text-[10px] text-slate-400" title={txn.planilha_despesa}>
+              planilha: {txn.planilha_despesa}
+            </span>
+          )}
+        </td>
+      ) : (
+        <td className="max-w-[9rem] truncate px-2 py-1 text-[11px] text-slate-500" title={classificacaoNome ?? ''}>
+          {classificacaoNome || <span className="text-slate-300">—</span>}
+        </td>
+      )}
       <td className="px-1 py-1">
         <input
           className={`input input-mono h-8 w-24 rounded-lg px-2 py-1 text-xs disabled:bg-slate-100 ${
@@ -64,6 +99,11 @@ export const TransactionRow = memo(function TransactionRow({
           onChange={(e) => onPatch({ conta_contabil: e.target.value })}
           placeholder="conta"
         />
+        {contasDespesa && txn.planilha_fornecedor && (
+          <span className="mt-0.5 block max-w-[6rem] truncate text-[10px] text-slate-400" title={txn.planilha_fornecedor}>
+            {txn.planilha_fornecedor}
+          </span>
+        )}
       </td>
       <td className="px-1 py-1">
         <input

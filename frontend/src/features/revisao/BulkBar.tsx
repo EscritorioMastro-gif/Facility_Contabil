@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { ComplementoModo } from '@/lib/types';
+import type { ComplementoModo, ContaDespesa } from '@/lib/types';
 
 type Dir = 'entrada' | 'saida';
 
@@ -18,6 +18,8 @@ export function BulkBar({
   complementoModo,
   onComplementoModo,
   savingModo,
+  contasDespesa,
+  onApplyDespesa,
 }: {
   onApplyConta: (dir: Dir, conta: string) => void;
   onApplyHist: (dir: Dir, hist: string) => void;
@@ -25,8 +27,12 @@ export function BulkBar({
   complementoModo: ComplementoModo;
   onComplementoModo: (m: ComplementoModo) => void;
   savingModo: boolean;
+  /** planilha despesa × fornecedor: contas de despesa do cadastro (débito) */
+  contasDespesa?: ContaDespesa[] | null;
+  onApplyDespesa?: (dir: Dir, conta: string) => void;
 }) {
   const [conta, setConta] = useState('');
+  const [despesa, setDespesa] = useState('');
   const [hist, setHist] = useState('');
   const [dir, setDir] = useState<Dir>('saida');
 
@@ -43,8 +49,27 @@ export function BulkBar({
           </select>
         </label>
 
+        {contasDespesa && onApplyDespesa && (
+          <label className="flex flex-col">
+            <span className="field-label">Despesa (débito)</span>
+            <div className="flex gap-1">
+              <select className="input h-9 w-44" value={despesa} onChange={(e) => setDespesa(e.target.value)}>
+                <option value="">escolha…</option>
+                {contasDespesa.map((c) => (
+                  <option key={c.conta} value={c.conta}>
+                    {c.conta} — {c.nome}
+                  </option>
+                ))}
+              </select>
+              <button className="btn-ghost btn-sm h-9" disabled={!despesa} onClick={() => onApplyDespesa(dir, despesa)}>
+                aplicar
+              </button>
+            </div>
+          </label>
+        )}
+
         <label className="flex flex-col">
-          <span className="field-label">Conta contábil</span>
+          <span className="field-label">{contasDespesa ? 'Fornecedor (crédito)' : 'Conta contábil'}</span>
           <div className="flex gap-1">
             <input
               className="input input-mono h-9 w-32"

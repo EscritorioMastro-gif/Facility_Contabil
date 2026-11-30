@@ -9,7 +9,9 @@ Depois do login cai num **hub** com três módulos:
 - **Cadastros** — clientes: código no Domínio, conta contábil do banco, códigos
   de histórico padrão e o **saldo inicial da conta bancária** — digitado uma vez
   e depois atualizado sozinho a cada arquivo do Domínio gerado (ver
-  [Saldo do cliente](#saldo-do-cliente)).
+  [Saldo do cliente](#saldo-do-cliente)). Empresa com planilha de despesas a
+  pagar ganha **várias contas** (despesa × fornecedor) — ver
+  [Várias contas](#várias-contas-despesa--fornecedor).
 - **Importação** — o fluxo contábil de ponta a ponta a partir do extrato bancário
   (abaixo).
 - **Classificação** — categoriza os lançamentos do extrato por tipo de despesa/
@@ -71,6 +73,41 @@ progresso, barra de ações) e os estilos base em `frontend/src/index.css`.
    Utilitários → Importação → Lançamentos contábeis em lote (testado, importa
    sem erro). Gerar o arquivo também leva o **saldo final do extrato pro
    cadastro do cliente** (abaixo).
+
+### Várias contas (despesa × fornecedor)
+
+Migration `0036`, pedido de 2026-11-30. Pra empresa cuja planilha de controle não
+é de banco, e sim de **despesas a pagar**: cada linha é **débito na despesa e
+crédito no fornecedor** — uma conta de banco fixa não serve.
+
+- **Cadastro**: botão **Adicionar várias contas de banco (despesas)** — lista de
+  contas de despesa com **conta + nome** (ex.: `4105 — Energia elétrica`), sem
+  repetir conta nem nome (`clients.contas_despesa`).
+- **Só na Nova importação Excel** (extrato de banco é sempre um banco só): com
+  as várias contas no cadastro, a conta do banco fica opcional e a escolha de
+  colunas ganha **Despesa (débito)** e **Fornecedor (crédito)** — as duas ou
+  nenhuma. Sem conta do banco, a planilha só entra assim.
+  - **Despesa**: a célula traz o **código** da conta (`4105`, `4105 - Energia`)
+    ou o **nome** igual ao do cadastro (sem ligar pra acento/maiúscula). Não
+    achou → fica pendente pra escolher na Revisão.
+  - **Fornecedor**: código na célula (até 7 dígitos) ou a **memória** pelo nome
+    do fornecedor; senão você digita na Revisão e a memória aprende
+    (`nome do fornecedor → conta`).
+  - A prévia de cada linha já mostra `D 4105 · C CEMIG` (ou `D ?`).
+- **Revisão**: a coluna Classificação vira **Despesa (débito)** (lista do
+  cadastro, com o texto da planilha embaixo) e a Conta contábil vira
+  **Fornecedor (crédito)**. Escolher a despesa de uma linha preenche as outras
+  com o mesmo texto na planilha que ainda estão sem. No lugar da conferência
+  do saldo, o quadro **Despesas × fornecedores** soma o valor por despesa.
+  Pendente = sem despesa, sem fornecedor ou sem histórico.
+- **Arquivo do Domínio**: `D despesa / C fornecedor` em **toda** linha, seja
+  entrada ou saída (o sinal da planilha não muda o lançamento). Não usa a conta
+  do banco e **não mexe no saldo do cliente**.
+
+Por dentro: `transactions.conta_despesa` (+ `planilha_despesa` e
+`planilha_fornecedor`, o texto das colunas), `excel_mapeamento.despesa/fornecedor`
+marca a importação, e `update_transactions_bulk` só grava a despesa quando o
+pedido traz o campo.
 
 ### Saldo do cliente
 

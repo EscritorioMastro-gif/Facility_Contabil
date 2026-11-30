@@ -185,6 +185,8 @@ export function useReimportStatement(statementId: string) {
 export type TransactionUpdate = {
   id: string;
   conta_contabil: string | null;
+  /** planilha despesa × fornecedor: conta debitada (só vai quando a importação é desse tipo) */
+  conta_despesa?: string | null;
   hist_code: string;
   hist_complemento: string;
   ignorado: boolean;

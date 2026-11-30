@@ -1,6 +1,7 @@
 import { IconArquivo } from '@/components/icons';
 import { formatDate, formatMoney } from '@/lib/format';
 import type { Statement, StatementTotais } from '@/lib/types';
+import { ehDespesaFornecedor } from '@/features/clients/contasDespesa';
 
 function hasTotais(t: Statement['totais']): t is StatementTotais {
   return typeof (t as StatementTotais)?.qtd === 'number';
@@ -36,7 +37,11 @@ export function StatementSummary({
       <div className="grid grid-cols-2 gap-x-6 gap-y-4 px-5 py-4 text-sm sm:grid-cols-3 lg:grid-cols-6">
         {!resumido && (
           <>
-            <Info label="Conta do banco" value={statement.banco_conta_contabil ?? '—'} mono />
+            {ehDespesaFornecedor(statement.excel_mapeamento) ? (
+              <Info label="Contas" value="despesa × fornecedor" />
+            ) : (
+              <Info label="Conta do banco" value={statement.banco_conta_contabil ?? '—'} mono />
+            )}
             <Info label="Lote Domínio" value={String(statement.lote_numero)} mono />
           </>
         )}

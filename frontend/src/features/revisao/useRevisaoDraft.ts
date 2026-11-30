@@ -4,6 +4,8 @@ import type { TransactionUpdate } from '@/features/statements/api';
 
 export type RowDraft = {
   conta_contabil: string;
+  /** planilha despesa × fornecedor: conta debitada (despesa) */
+  conta_despesa: string;
   hist_code: string;
   hist_complemento: string;
   ignorado: boolean;
@@ -12,6 +14,7 @@ export type RowDraft = {
 function fromTxn(t: Transaction): RowDraft {
   return {
     conta_contabil: t.conta_contabil ?? '',
+    conta_despesa: t.conta_despesa ?? '',
     hist_code: t.hist_code ?? '',
     hist_complemento: t.hist_complemento ?? '',
     ignorado: t.ignorado,
@@ -21,6 +24,7 @@ function fromTxn(t: Transaction): RowDraft {
 function eq(a: RowDraft, b: RowDraft): boolean {
   return (
     a.conta_contabil === b.conta_contabil &&
+    a.conta_despesa === b.conta_despesa &&
     a.hist_code === b.hist_code &&
     a.hist_complemento === b.hist_complemento &&
     a.ignorado === b.ignorado
@@ -29,7 +33,8 @@ function eq(a: RowDraft, b: RowDraft): boolean {
 
 type DraftMap = Map<string, RowDraft>;
 
-export function useRevisaoDraft(transactions: Transaction[]) {
+/** `comDespesa`: importação despesa × fornecedor — a conta da despesa vai junto ao salvar. */
+export function useRevisaoDraft(transactions: Transaction[], comDespesa = false) {
   const initial = useMemo<DraftMap>(() => {
     const m = new Map<string, RowDraft>();
     for (const t of transactions) m.set(t.id, fromTxn(t));
@@ -42,7 +47,7 @@ export function useRevisaoDraft(transactions: Transaction[]) {
 
   const get = useCallback(
     (id: string): RowDraft =>
-      draft.get(id) ?? { conta_contabil: '', hist_code: '', hist_complemento: '', ignorado: false },
+      draft.get(id) ?? { conta_contabil: '', conta_despesa: '', hist_code: '', hist_complemento: '', ignorado: false },
     [draft],
   );
 
@@ -86,6 +91,7 @@ export function useRevisaoDraft(transactions: Transaction[]) {
       out.push({
         id: t.id,
         conta_contabil: d.conta_contabil.trim() || null,
+        ...(comDespesa && { conta_despesa: d.conta_despesa.trim() || null }),
         hist_code: d.hist_code.trim(),
         hist_complemento: d.hist_complemento.trim(),
         ignorado: d.ignorado,
@@ -93,7 +99,7 @@ export function useRevisaoDraft(transactions: Transaction[]) {
       });
     }
     return out;
-  }, [transactions, draft, initial]);
+  }, [transactions, draft, initial, comDespesa]);
 
   return { get, patchRow, patchMany, reset, changes, isDirty: changes.length > 0 };
 }
