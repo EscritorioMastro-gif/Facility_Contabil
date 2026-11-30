@@ -18,7 +18,6 @@ export function BulkBar({
   complementoModo,
   onComplementoModo,
   savingModo,
-  onApplyDespesa,
 }: {
   onApplyConta: (dir: Dir, conta: string) => void;
   onApplyHist: (dir: Dir, hist: string) => void;
@@ -26,12 +25,8 @@ export function BulkBar({
   complementoModo: ComplementoModo;
   onComplementoModo: (m: ComplementoModo) => void;
   savingModo: boolean;
-  /** planilha despesa × fornecedor: aplica a conta da despesa (débito) em massa;
-   *  com ele, a "Conta contábil" é a do fornecedor (crédito) */
-  onApplyDespesa?: (dir: Dir, conta: string) => void;
 }) {
   const [conta, setConta] = useState('');
-  const [despesa, setDespesa] = useState('');
   const [hist, setHist] = useState('');
   const [dir, setDir] = useState<Dir>('saida');
 
@@ -48,30 +43,8 @@ export function BulkBar({
           </select>
         </label>
 
-        {onApplyDespesa && (
-          <label className="flex flex-col">
-            <span className="field-label">Despesa (débito)</span>
-            <div className="flex gap-1">
-              <input
-                className="input input-mono h-9 w-32"
-                value={despesa}
-                inputMode="numeric"
-                onChange={(e) => setDespesa(e.target.value)}
-                placeholder="ex: 4105"
-              />
-              <button
-                className="btn-ghost btn-sm h-9"
-                disabled={!despesa.trim()}
-                onClick={() => onApplyDespesa(dir, despesa.trim())}
-              >
-                aplicar
-              </button>
-            </div>
-          </label>
-        )}
-
         <label className="flex flex-col">
-          <span className="field-label">{onApplyDespesa ? 'Fornecedor (crédito)' : 'Conta contábil'}</span>
+          <span className="field-label">Conta contábil</span>
           <div className="flex gap-1">
             <input
               className="input input-mono h-9 w-32"

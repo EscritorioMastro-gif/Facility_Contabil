@@ -11,9 +11,7 @@ Depois do login cai num **hub** com três módulos:
   e depois atualizado sozinho a cada arquivo do Domínio gerado (ver
   [Saldo do cliente](#saldo-do-cliente)).
 - **Importação** — o fluxo contábil de ponta a ponta a partir do extrato bancário
-  (abaixo). A planilha de **despesas a pagar** entra por aqui também, com
-  débito na despesa e crédito no fornecedor — ver
-  [Várias contas](#várias-contas-despesa--fornecedor).
+  (abaixo).
 - **Classificação** — categoriza os lançamentos do extrato por tipo de despesa/
   receita (água, energia, recebimento de clientes…) **antes** de virar
   contabilidade, a partir da **lista geral** de classificações do escritório e
@@ -73,47 +71,6 @@ progresso, barra de ações) e os estilos base em `frontend/src/index.css`.
    Utilitários → Importação → Lançamentos contábeis em lote (testado, importa
    sem erro). Gerar o arquivo também leva o **saldo final do extrato pro
    cadastro do cliente** (abaixo).
-
-### Várias contas (despesa × fornecedor)
-
-Migration `0036`, pedido de 2026-11-30. Pra empresa cuja planilha de controle não
-é de banco, e sim de **despesas a pagar**: cada linha é **débito na despesa e
-crédito no fornecedor** — uma conta de banco fixa não serve. **Não tem cadastro
-prévio de contas**: as duas contas são digitadas na Revisão, na hora, e o
-sistema guarda o que foi digitado.
-
-- **Só na Nova importação Excel** (extrato de banco é sempre um banco só): a
-  conta do banco é opcional e a escolha de colunas tem **Despesa (débito)** e
-  **Fornecedor (crédito)** — as duas ou nenhuma. Sem conta do banco, a planilha
-  só entra assim. A prévia de cada linha mostra `D 4105 · C CEMIG` (a conta,
-  quando já é conhecida; senão o nome da despesa).
-- **Revisão** (a mesma tela de sempre): em vez de uma conta contábil por linha,
-  são duas — **Despesa (débito)** no lugar da Classificação e **Fornecedor
-  (crédito)** no lugar da conta contábil, com o texto da planilha embaixo de
-  cada campo. Ao sair do campo, as outras linhas com a mesma despesa (ou o mesmo
-  fornecedor) na planilha que ainda estão em branco recebem a mesma conta. Em
-  Ações em massa dá pra aplicar as duas. No lugar da conferência do saldo, o
-  quadro **Despesas × fornecedores** soma o valor por conta de despesa.
-  Pendente = sem a conta da despesa, sem a do fornecedor ou sem histórico.
-- **Memória** — salvar a Revisão guarda as duas contas, e a planilha seguinte
-  já vem preenchida:
-  - despesa: `texto da coluna Despesa → conta` (sem ligar pra acento/maiúscula;
-    vale a última conta digitada);
-  - fornecedor: a memória de sempre, pelo **nome do fornecedor** (aparece em
-    Importação → Memória).
-  - Se a célula já traz o código (`4105`, `4105 - Energia`; até 7 dígitos),
-    ele vale quando a memória não diz outra coisa.
-- **Arquivo do Domínio**: `D despesa / C fornecedor` em **toda** linha, seja
-  entrada ou saída (o sinal da planilha não muda o lançamento). Não usa a conta
-  do banco e **não mexe no saldo do cliente**.
-
-Por dentro: `transactions.conta_despesa` (+ `planilha_despesa` e
-`planilha_fornecedor`, o texto das colunas), `excel_mapeamento.despesa/fornecedor`
-marca a importação, `update_transactions_bulk` só grava a despesa quando o
-pedido traz o campo, e `clients.contas_despesa` é a memória das despesas —
-quem grava é o salvar da Revisão (`aprenderContasDespesa`), o cadastro não
-edita. A primeira versão (publicada e trocada no mesmo dia) tinha um botão no
-cadastro pra listar as contas antes; a coluna foi reaproveitada como memória.
 
 ### Saldo do cliente
 

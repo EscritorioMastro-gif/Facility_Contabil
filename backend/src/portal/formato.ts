@@ -70,9 +70,6 @@ export function paraLancamento(t: Linha) {
     aprovado_classificacao_id: t.aprovado_classificacao_id ?? null,
     // fluxo contábil — fora do portal
     conta_contabil: null,
-    conta_despesa: null,
-    planilha_despesa: null,
-    planilha_fornecedor: null,
     hist_code: null,
     hist_complemento: null,
     cod_complemento_hist: '0',
@@ -102,7 +99,6 @@ export function paraCliente(e: Empresa) {
     cnpj: e.cnpj,
     dominio_code: '',
     banco_conta_contabil: null,
-    contas_despesa: [],
     hist_code_entrada: '',
     hist_code_saida: '',
     conta_width: 7,

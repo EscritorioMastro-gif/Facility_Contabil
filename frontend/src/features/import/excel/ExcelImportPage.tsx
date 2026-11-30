@@ -16,7 +16,6 @@ import { ResultadoImportacao } from '../ResultadoImportacao';
 import { MapeamentoPlanilha } from './MapeamentoPlanilha';
 import {
   SEM_COLUNAS,
-  comDespesaFornecedor,
   colunasIniciais,
   colunasQueCabem,
   lerLinhas,
@@ -60,15 +59,10 @@ export function ExcelImportPage() {
   const linhas = useMemo(() => (planilha ? lerLinhas(planilha, colunas) : []), [planilha, colunas]);
   const resumo = useMemo(() => resumir(linhas, invertidas), [linhas, invertidas]);
   const mapeamento = planilha ? mapeamentoFinal(planilha.aba, colunas, linhas, invertidas) : null;
-  // planilha de despesas (colunas Despesa e Fornecedor) não usa a conta do banco:
-  // ela pode ficar em branco aqui, e a tela das colunas cobra se não for o caso
-  const despesaFornecedor = comDespesaFornecedor(colunas);
-  const semBanco = !cab.contaBanco.trim();
-  const cabecalhoPronto = !!cab.clientId;
 
   function escolherColunas(e: React.FormEvent) {
     e.preventDefault();
-    if (!cabecalhoPronto || !file) return;
+    if (!cab.completo || !file) return;
     // voltou só pra mexer no cabeçalho: a planilha já está lida, não perde as colunas
     if (lida?.file === file) {
       setEtapa('colunas');
@@ -162,13 +156,8 @@ export function ExcelImportPage() {
       colunas.data == null && 'Data',
       colunas.valor == null && 'Valor',
       !colunas.historico.length && 'Histórico',
-      colunas.despesa == null && colunas.fornecedor != null && 'Despesa',
-      colunas.fornecedor == null && colunas.despesa != null && 'Fornecedor',
     ].filter((x): x is string => !!x);
-    // sem conta do banco só dá pra importar como planilha despesa × fornecedor
-    const faltaBanco = semBanco && !despesaFornecedor;
-    const podeImportar =
-      !!mapeamento && !faltaBanco && resumo.lancamentos > 0 && !createMut.isPending && !lerMut.isPending;
+    const podeImportar = !!mapeamento && resumo.lancamentos > 0 && !createMut.isPending && !lerMut.isPending;
     const erro = mensagem(createMut.error) ?? mensagem(lerMut.error);
 
     return (
@@ -227,12 +216,6 @@ export function ExcelImportPage() {
             vira entrada.</b> Linhas sem data ou sem valor (cabeçalho, títulos, totais) ficam de fora
             sozinhas.
           </p>
-          <p>
-            <b>Planilha de despesas?</b> Marque a coluna da <b>Despesa (débito)</b> e a do{' '}
-            <b>Fornecedor (crédito)</b>: cada linha vira débito na conta da despesa e crédito no fornecedor, seja
-            entrada ou saída, sem a conta do banco. As duas contas você digita na <b>Revisão</b>, linha a linha — o
-            que digitar fica guardado e a próxima planilha já vem preenchida.
-          </p>
           {origemColunas === 'anterior' && (
             <p className="alert alert-success">
               Colunas da última importação Excel deste cliente — confira se a planilha continua do
@@ -245,18 +228,6 @@ export function ExcelImportPage() {
         </div>
 
         <ResumoPlanilha resumo={resumo} falta={falta} />
-        {!falta.length && faltaBanco && (
-          <p className="alert alert-warn">
-            Sem a conta do banco, a planilha só entra como despesas × fornecedores: marque as colunas{' '}
-            <b>Despesa</b> e <b>Fornecedor</b>, ou volte e preencha a conta do banco.
-          </p>
-        )}
-        {!falta.length && despesaFornecedor && (
-          <p className="alert alert-success">
-            Planilha de despesas × fornecedores: cada linha vai a <b>débito</b> da despesa e a <b>crédito</b> do
-            fornecedor — a conta do banco e o saldo do cliente não entram.
-          </p>
-        )}
 
         {planilha.truncado && (
           <p className="alert alert-warn">
@@ -278,7 +249,6 @@ export function ExcelImportPage() {
           linhas={linhas}
           invertidas={invertidas}
           onInverter={inverter}
-          contasDespesa={cab.contasDespesa}
         />
       </section>
     );
@@ -306,7 +276,7 @@ export function ExcelImportPage() {
       <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_19rem]">
         <form onSubmit={escolherColunas} className="card animate-fade-up space-y-7 p-6 sm:p-7">
           <Secao numero={1} titulo="Cliente e parâmetros do Domínio">
-            <CamposCabecalho cab={cab} bancoOpcional />
+            <CamposCabecalho cab={cab} />
           </Secao>
 
           <div className="divider" />
@@ -327,7 +297,7 @@ export function ExcelImportPage() {
             <button
               type="submit"
               className="btn-primary sm:min-w-[12rem]"
-              disabled={!cabecalhoPronto || !file || lerMut.isPending}
+              disabled={!cab.completo || !file || lerMut.isPending}
             >
               {lerMut.isPending && <Spinner />}
               {lerMut.isPending ? 'Lendo a planilha…' : 'Escolher as colunas'}
@@ -343,10 +313,6 @@ export function ExcelImportPage() {
             entrada.
           </PassoAjuda>
           <PassoAjuda n={3}>A escolha de colunas volta pronta na próxima planilha do mesmo cliente.</PassoAjuda>
-          <PassoAjuda n={4}>
-            Planilha de despesas: marque as colunas <b>Despesa</b> e <b>Fornecedor</b> — débito na despesa, crédito no
-            fornecedor, sem a conta do banco. As contas você digita na Revisão.
-          </PassoAjuda>
           <NotaContaBanco cab={cab} />
         </Ajuda>
       </div>

@@ -3,10 +3,8 @@ import { Paginacao, usePaginacao } from '@/components/Paginacao';
 import { TabelaRolavel } from '@/components/TabelaRolavel';
 import { Segmented, Vazio } from '@/components/ui';
 import { formatDate, formatMoney } from '@/lib/format';
-import type { ContaDespesa, Planilha } from '@/lib/types';
-import { contaDaDespesa } from '@/features/clients/contasDespesa';
+import type { Planilha } from '@/lib/types';
 import {
-  comDespesaFornecedor,
   definirFuncao,
   funcaoDa,
   incluida,
@@ -29,7 +27,6 @@ export function MapeamentoPlanilha({
   linhas,
   invertidas,
   onInverter,
-  contasDespesa = [],
 }: {
   planilha: Planilha;
   colunas: Colunas;
@@ -38,10 +35,7 @@ export function MapeamentoPlanilha({
   linhas: LinhaLida[];
   invertidas: ReadonlySet<number>;
   onInverter: (n: number) => void;
-  /** memória das despesas do cliente (texto da planilha → conta), pra prévia de cada linha */
-  contasDespesa?: ContaDespesa[];
 }) {
-  const par = comDespesaFornecedor(colunas);
   const [filtro, setFiltro] = useState<Filtro>('todas');
 
   const cols = useMemo(() => Array.from({ length: planilha.colunas }, (_, i) => i), [planilha.colunas]);
@@ -128,8 +122,6 @@ export function MapeamentoPlanilha({
                       <option value="data">Data</option>
                       <option value="valor">Valor</option>
                       <option value="historico">Histórico</option>
-                      <option value="despesa">Despesa (débito)</option>
-                      <option value="fornecedor">Fornecedor (crédito)</option>
                     </select>
                   </th>
                 );
@@ -153,11 +145,7 @@ export function MapeamentoPlanilha({
                   </td>
                   <td className="px-2 py-1.5 text-right text-xs tabular-nums text-slate-400">{l.n}</td>
                   <td className="whitespace-nowrap px-3 py-1.5">
-                    {lendo ? (
-                      <Resultado l={l} vai={vai} contas={par ? contasDespesa : null} />
-                    ) : (
-                      <span className="text-slate-300">—</span>
-                    )}
+                    {lendo ? <Resultado l={l} vai={vai} /> : <span className="text-slate-300">—</span>}
                   </td>
                   {cols.map((i) => (
                     <td
@@ -188,7 +176,7 @@ export function MapeamentoPlanilha({
   );
 }
 
-function Resultado({ l, vai, contas }: { l: LinhaLida; vai: boolean; contas: ContaDespesa[] | null }) {
+function Resultado({ l, vai }: { l: LinhaLida; vai: boolean }) {
   if (l.situacao === 'sem_data') return <span className="text-xs">fora · sem data</span>;
   if (l.situacao === 'sem_valor') return <span className="text-xs">fora · sem valor</span>;
   if (l.situacao === 'valor_zero') return <span className="text-xs">fora · valor zero</span>;
@@ -205,29 +193,6 @@ function Resultado({ l, vai, contas }: { l: LinhaLida; vai: boolean; contas: Con
     );
   }
   const saida = l.valor! < 0;
-  if (contas) {
-    // planilha despesa × fornecedor: D despesa, C fornecedor, entrada ou saída
-    const conta = contaDaDespesa(contas, l.despesa);
-    return (
-      <>
-        <span className="tabular-nums text-slate-500">{formatDate(l.data!)}</span>{' '}
-        <span className="chip chip-brand tabular-nums">{formatMoney(Math.abs(l.valor!))}</span>{' '}
-        <span
-          className="text-xs text-slate-600"
-          title={
-            conta
-              ? `${l.despesa} — conta ${conta} (memória ou código na planilha)`
-              : 'A conta desta despesa você digita na Revisão; ela fica guardada pra próxima planilha'
-          }
-        >
-          D {conta ? <span className="font-mono">{conta}</span> : (l.despesa ?? '').slice(0, 18) || '—'}
-        </span>{' '}
-        <span className="text-xs text-slate-500" title={l.fornecedor}>
-          · C {l.fornecedor ? l.fornecedor.slice(0, 18) : '—'}
-        </span>
-      </>
-    );
-  }
   return (
     <>
       <span className="tabular-nums text-slate-500">{formatDate(l.data!)}</span>{' '}

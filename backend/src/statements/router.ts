@@ -24,14 +24,6 @@ import { sugerirClassificacoes } from '../classificacoes/memoria.js';
 import { impressaoDoExtrato } from './impressao.js';
 import { conferirTravas, type Conferencia, type PedidoTravas, type QuemEnvia } from './travas.js';
 import type { ComplementoModo } from '../dominio/complemento.js';
-import {
-  aprenderContasDespesa,
-  codigoNoTexto,
-  contaDaDespesa,
-  lerContasDespesa,
-  type ContaDespesa,
-} from '../clients/contasDespesa.js';
-import { ehDespesaFornecedor } from './schema.js';
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -42,7 +34,7 @@ const BUCKET = 'statements';
 const STMT_COLS =
   'id, client_id, arquivo_nome, storage_path, formato, banco_id, conta_ofx, period_start, period_end, banco_conta_contabil, hist_code_entrada, hist_code_saida, lote_numero, saldo_inicial, saldo_final, complemento_modo, status, origem_modulo, excel_mapeamento, erro_msg, totais, created_at, updated_at, aprovado_em, aprovado_por_email, aprovado_qtd, aprovado_pendentes, classificacao_alterada_em, titular_doc, conta_chave, conferencia';
 const TXN_COLS =
-  'id, ordem, data, descricao_raw, valor, direction, conta_contabil, conta_despesa, planilha_despesa, planilha_fornecedor, hist_code, hist_complemento, cod_complemento_hist, ignorado, regra_id, origem_preenchimento, classificacao_id, classificacao_origem, aprovado_classificacao_id';
+  'id, ordem, data, descricao_raw, valor, direction, conta_contabil, hist_code, hist_complemento, cod_complemento_hist, ignorado, regra_id, origem_preenchimento, classificacao_id, classificacao_origem, aprovado_classificacao_id';
 
 /**
  * Só o cliente classifica (pedido de 2026-11-24, migration 0031): o login do
@@ -203,11 +195,6 @@ export async function descartarSeTravado(
   }
 }
 
-/** Texto de uma célula que o leitor da planilha pôs no `raw` (despesa/fornecedor). */
-function textoDaCelula(v: unknown): string {
-  return typeof v === 'string' ? v.trim().slice(0, 300) : '';
-}
-
 /**
  * Classifica os lançamentos lidos (memória do cliente), grava na `transactions`
  * e finaliza o `statement` (período, totais, saldo_final, status final dado).
@@ -229,9 +216,6 @@ export async function gravarLancamentos(
     statusFinal: 'revisao' | 'classificacao';
     /** como passou pelas travas de entrada (titular, conta, quem confirmou/liberou) */
     conferencia: Conferencia;
-    /** planilha despesa × fornecedor (migration 0036): a memória das despesas da empresa
-     *  (texto da coluna Despesa → conta já digitada na Revisão) */
-    despesa?: { contas: ContaDespesa[] };
   },
 ) {
   // memória só ajuda a pré-preencher: se a leitura falhar, grava sem ela
@@ -266,14 +250,7 @@ export async function gravarLancamentos(
       : () => null;
 
   const rows = p.parsed.transactions.map((t, i) => {
-    // Planilha despesa × fornecedor: a despesa vem da memória da empresa (o
-    // que já foi digitado pra esse texto) ou do código escrito na célula; o
-    // fornecedor é a contrapartida — código na célula ou a memória pelo nome
-    // dele (descrição, se a célula vier vazia). O resto se digita na Revisão.
-    const desp = p.despesa ? textoDaCelula(t.raw?.despesa) : '';
-    const forn = p.despesa ? textoDaCelula(t.raw?.fornecedor) : '';
-    const contaForn = forn ? codigoNoTexto(forn) : null;
-    const m = contaForn ? null : classify(rules, { direction: t.direction, description: forn || t.description });
+    const m = classify(rules, { direction: t.direction, description: t.description });
     const s = sugestao({ direction: t.direction, descricao: t.description });
     const histPadrao = t.direction === 'entrada' ? p.histEntrada : p.histSaida;
     return {
@@ -284,12 +261,7 @@ export async function gravarLancamentos(
       descricao_raw: t.description,
       valor: (t.amount_cents / 100).toFixed(2),
       direction: t.direction,
-      conta_contabil: contaForn ?? m?.rule.conta_contabil ?? null,
-      ...(p.despesa && {
-        conta_despesa: contaDaDespesa(p.despesa.contas, desp),
-        planilha_despesa: desp || null,
-        planilha_fornecedor: forn || null,
-      }),
+      conta_contabil: m?.rule.conta_contabil ?? null,
       hist_code: m?.rule.hist_code ?? histPadrao,
       hist_complemento: m?.rule.hist_complemento_template ?? '',
       cod_complemento_hist: '0',
@@ -355,8 +327,7 @@ async function novaImportacao(
     /** dono dos dados = o escritório (lib/escritorio.ts), não o login */
     escritorioId: string;
     file: Express.Multer.File;
-    /** sem conta do banco só na planilha despesa × fornecedor */
-    dto: Omit<CreateStatement, 'pdf_password' | 'banco_conta_contabil'> & { banco_conta_contabil?: string };
+    dto: Omit<CreateStatement, 'pdf_password'>;
     formato: string;
     ler: () => Promise<ParseResult>;
     /** colunas a mais no insert do extrato (ex.: excel_mapeamento) */
@@ -364,8 +335,6 @@ async function novaImportacao(
     quem: QuemEnvia;
     /** planilha do próprio cliente: não traz CNPJ nem conta (muda só o texto da trava) */
     origem?: 'extrato' | 'planilha';
-    /** planilha despesa × fornecedor: D despesa, C fornecedor — sem conta de banco */
-    despesaFornecedor?: boolean;
   },
 ) {
   const { escritorioId, file, dto, formato } = p;
@@ -373,7 +342,7 @@ async function novaImportacao(
   // cliente existe / é do usuário
   const { data: client, error: cErr } = await supabase
     .from('clients')
-    .select('id, saldo_inicial, razao_social, cnpj, contas_despesa')
+    .select('id, saldo_inicial, razao_social, cnpj')
     .eq('id', dto.client_id)
     .maybeSingle();
   if (cErr) throw mapPgrstError(cErr, 'validar cliente');
@@ -393,7 +362,7 @@ async function novaImportacao(
       client_id: dto.client_id,
       arquivo_nome: file.originalname,
       formato,
-      banco_conta_contabil: dto.banco_conta_contabil || null,
+      banco_conta_contabil: dto.banco_conta_contabil,
       hist_code_entrada: dto.hist_code_entrada,
       hist_code_saida: dto.hist_code_saida,
       lote_numero: dto.lote_numero,
@@ -457,7 +426,6 @@ async function novaImportacao(
     storagePath: upErr ? null : path,
     statusFinal: 'revisao',
     conferencia,
-    despesa: p.despesaFornecedor ? { contas: lerContasDespesa(client.contas_despesa) } : undefined,
   });
 
   return { statement, transactions, warnings: parsed.warnings };
@@ -558,7 +526,6 @@ statementsRouter.post('/excel', upload.single('file'), async (req, res, next) =>
       extras: { excel_mapeamento: dto.mapeamento },
       quem: quemEnvia(req, 'escritorio'),
       origem: 'planilha',
-      despesaFornecedor: ehDespesaFornecedor(dto.mapeamento),
     });
     res.status(201).json(out);
   } catch (err) {
@@ -899,15 +866,12 @@ statementsRouter.post('/:id/export', async (req, res, next) => {
     const client = clientRaw as { dominio_code: string; cnpj: string } | null | undefined;
     if (!client) throw badRequest('Cliente da importação não encontrado.');
 
-    // planilha despesa × fornecedor: D despesa, C fornecedor — sem banco (0036)
-    const despesaFornecedor = ehDespesaFornecedor(stmt.excel_mapeamento as ExcelMapeamento | null);
-
     const txns = await lerTodas(
       (de, ate) =>
         supabase
           .from('transactions')
           .select(
-            'ordem, data, direction, valor, conta_contabil, conta_despesa, hist_code, descricao_raw, hist_complemento, ignorado, classificacao:classificacoes(nome)',
+            'ordem, data, direction, valor, conta_contabil, hist_code, descricao_raw, hist_complemento, ignorado, classificacao:classificacoes(nome)',
           )
           .eq('statement_id', statementId)
           .order('ordem')
@@ -919,16 +883,11 @@ statementsRouter.post('/:id/export', async (req, res, next) => {
     if (!ativos.length) throw badRequest('Nenhum lançamento ativo para exportar.');
 
     const pendentes = ativos.filter(
-      (t) =>
-        !String(t.conta_contabil ?? '').trim() ||
-        !String(t.hist_code ?? '').trim() ||
-        (despesaFornecedor && !String(t.conta_despesa ?? '').trim()),
+      (t) => !String(t.conta_contabil ?? '').trim() || !String(t.hist_code ?? '').trim(),
     );
     if (pendentes.length) {
       throw badRequest(
-        despesaFornecedor
-          ? `${pendentes.length} lançamento(s) ainda sem conta da despesa, conta do fornecedor ou código de histórico.`
-          : `${pendentes.length} lançamento(s) ainda sem conta contábil ou código de histórico.`,
+        `${pendentes.length} lançamento(s) ainda sem conta contábil ou código de histórico.`,
         { ordens: pendentes.map((t) => t.ordem) },
       );
     }
@@ -943,7 +902,6 @@ statementsRouter.post('/:id/export', async (req, res, next) => {
         direction: t.direction as 'entrada' | 'saida',
         valor_cents: Math.round(Number(t.valor) * 100),
         conta_contabil: String(t.conta_contabil ?? ''),
-        ...(despesaFornecedor && { conta_despesa: String(t.conta_despesa ?? '') }),
         hist_code: String(t.hist_code ?? ''),
         descricao_raw: t.descricao_raw ?? '',
         hist_complemento: t.hist_complemento ?? '',
@@ -993,13 +951,10 @@ statementsRouter.post('/:id/export', async (req, res, next) => {
     // cadastro do cliente (ponto de partida do próximo extrato). Período mais
     // antigo que o que já moveu o saldo não volta pra trás (migration 0029).
     // Falhar aqui não segura o arquivo — a tela avisa que o saldo não mudou.
-    // Planilha despesa × fornecedor não mexe no banco: o saldo fica como está.
-    if (!despesaFornecedor) {
-      const saldo = await avancarSaldoCliente(supabase, statementId);
-      res.setHeader('X-Saldo-Cliente', saldo.situacao);
-      if (saldo.saldo !== null) res.setHeader('X-Saldo-Valor', saldo.saldo.toFixed(2));
-      if (saldo.ate) res.setHeader('X-Saldo-Ate', saldo.ate);
-    }
+    const saldo = await avancarSaldoCliente(supabase, statementId);
+    res.setHeader('X-Saldo-Cliente', saldo.situacao);
+    if (saldo.saldo !== null) res.setHeader('X-Saldo-Valor', saldo.saldo.toFixed(2));
+    if (saldo.ate) res.setHeader('X-Saldo-Ate', saldo.ate);
 
     res.setHeader('Content-Type', 'text/plain; charset=iso-8859-1');
     res.setHeader('Content-Disposition', `attachment; filename="${out.filename}"`);
@@ -1010,32 +965,6 @@ statementsRouter.post('/:id/export', async (req, res, next) => {
     next(err);
   }
 });
-
-/**
- * Planilha despesa × fornecedor: guarda na empresa a conta digitada pra cada
- * texto da coluna Despesa (`clients.contas_despesa`) — a próxima planilha já
- * vem com a despesa preenchida. Só ajuda a pré-preencher: falhar não segura o
- * salvar da Revisão.
- */
-async function aprenderDespesas(
-  supabase: SupabaseClient,
-  clientId: string,
-  txns: Array<{ ignorado?: boolean; planilha_despesa?: string | null; conta_despesa?: string | null }>,
-) {
-  const linhas = txns.filter((t) => !t.ignorado && t.planilha_despesa && t.conta_despesa);
-  if (!linhas.length) return;
-  try {
-    const { data, error } = await supabase.from('clients').select('contas_despesa').eq('id', clientId).maybeSingle();
-    if (error) throw error;
-    if (!data) return;
-    const { memoria, mudou } = aprenderContasDespesa(lerContasDespesa(data.contas_despesa), linhas);
-    if (!mudou) return;
-    const { error: uErr } = await supabase.from('clients').update({ contas_despesa: memoria }).eq('id', clientId);
-    if (uErr) throw uErr;
-  } catch (err) {
-    logger.warn({ err, clientId }, 'falha ao guardar a memória das despesas (segue mesmo assim)');
-  }
-}
 
 // --------------------------------------------------------------------------- #
 // PATCH /:id/transactions  — edição em lote da tela de Revisão
@@ -1066,14 +995,13 @@ statementsRouter.patch('/:id/transactions', async (req, res, next) => {
       .eq('id', statementId)
       .maybeSingle();
 
-    // aprende: cada lançamento classificado vira memória do cliente. Na planilha
-    // despesa × fornecedor a conta é a do fornecedor: aprende pelo nome dele.
+    // aprende: cada lançamento classificado vira memória do cliente
     if (cur?.client_id) {
       const memorias = txns
         .filter((t) => !t.ignorado && String(t.conta_contabil ?? '').trim())
         .map((t) => ({
           direction: t.direction,
-          pattern: memoryKey(String(t.planilha_fornecedor ?? '').trim() || (t.descricao_raw ?? '')),
+          pattern: memoryKey(t.descricao_raw ?? ''),
           conta_contabil: String(t.conta_contabil).trim(),
           hist_code: String(t.hist_code ?? '').trim(),
           hist_complemento: String(t.hist_complemento ?? '').trim(),
@@ -1085,8 +1013,6 @@ statementsRouter.patch('/:id/transactions', async (req, res, next) => {
         });
         if (lErr) logger.warn({ err: lErr }, 'falha ao aprender memórias (segue mesmo assim)');
       }
-      // a conta da despesa também: o texto da coluna Despesa lembra a conta digitada
-      await aprenderDespesas(supabase, cur.client_id, txns);
     }
 
     const ativos = txns.filter((t) => !t.ignorado);

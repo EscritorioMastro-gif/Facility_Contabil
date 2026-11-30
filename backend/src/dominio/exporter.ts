@@ -9,8 +9,6 @@
  *   por lançamento · 99 (rodapé, 100). Sequencial GLOBAL: 02 ímpar, 03 par.
  * - Entrada  → débito no banco,  crédito na contrapartida.
  * - Saída    → débito na contrapartida, crédito no banco.
- * - Planilha despesa × fornecedor (lançamento com `conta_despesa`) → débito na
- *   despesa, crédito na contrapartida (o fornecedor), entrada ou saída.
  */
 import { createHash } from 'node:crypto';
 import { composeComplemento, type ComplementoModo } from './complemento.js';
@@ -21,8 +19,6 @@ export type ExportLancamento = {
   direction: 'entrada' | 'saida';
   valor_cents: number;
   conta_contabil: string; // contrapartida (só dígitos, já validada)
-  /** planilha despesa × fornecedor: conta debitada no lugar do banco (sempre a débito) */
-  conta_despesa?: string;
   hist_code: string;
   descricao_raw: string;
   hist_complemento: string;
@@ -35,7 +31,7 @@ export type ExportInput = {
   periodo_inicio: string; // ISO
   periodo_fim: string; // ISO
   lote_numero: number;
-  conta_banco: string; // só dígitos — pode ficar vazia se todo lançamento tem conta_despesa
+  conta_banco: string; // só dígitos
   complemento_modo: ComplementoModo;
   lancamentos: ExportLancamento[];
 };
@@ -108,17 +104,11 @@ export function buildDominioFile(input: ExportInput): ExportResult {
   const empresa = onlyDigits(empresa_dominio);
   const cnpjD = onlyDigits(cnpj);
   const banco = onlyDigits(conta_banco);
-  const despesaDe = (l: ExportLancamento) => onlyDigits(l.conta_despesa ?? '');
-  const usaBanco = lancamentos.some((l) => !despesaDe(l));
   if (!empresa) throw new ExportError('Cliente sem código do Domínio.');
   if (!cnpjD) throw new ExportError('Cliente sem CNPJ/CPF.');
-  if (usaBanco && !banco) throw new ExportError('Defina a conta contábil do banco.');
+  if (!banco) throw new ExportError('Defina a conta contábil do banco.');
   if (banco.length > CONTA_LEN) {
     throw new ExportError(`A conta contábil do banco (${banco}) tem mais de ${CONTA_LEN} dígitos.`);
-  }
-  const despesaLonga = lancamentos.find((l) => despesaDe(l).length > CONTA_LEN);
-  if (despesaLonga) {
-    throw new ExportError(`A conta da despesa ${despesaDe(despesaLonga)} tem mais de ${CONTA_LEN} dígitos.`);
   }
 
   const semConta = lancamentos.filter((l) => !onlyDigits(l.conta_contabil));
@@ -160,12 +150,7 @@ export function buildDominioFile(input: ExportInput): ExportResult {
   let totalCents = 0;
   ordenado.forEach((t, i) => {
     const C = pad0(onlyDigits(t.conta_contabil), CONTA_LEN);
-    const despesa = despesaDe(t);
-    const [deb, cred] = despesa
-      ? [pad0(despesa, CONTA_LEN), C]
-      : t.direction === 'entrada'
-        ? [B, C]
-        : [C, B];
+    const [deb, cred] = t.direction === 'entrada' ? [B, C] : [C, B];
     const compl = padR(
       sanitize(
         composeComplemento(complemento_modo, t.descricao_raw, t.hist_complemento, t.classificacao_nome),

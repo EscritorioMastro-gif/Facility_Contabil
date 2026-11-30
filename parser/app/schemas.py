@@ -92,10 +92,6 @@ class ExcelMapeamento(BaseModel):
     data: int = Field(ge=0)
     valor: int = Field(ge=0)
     historico: list[int] = Field(min_length=1)
-    # planilha despesa × fornecedor: o texto dessas colunas vai no `raw` de cada
-    # lançamento; a API acha as contas (cadastro da empresa e memória)
-    despesa: int | None = Field(default=None, ge=0)
-    fornecedor: int | None = Field(default=None, ge=0)
     excluir: list[int] = Field(
         default_factory=list, description="Linhas da planilha que o operador tirou da importação"
     )

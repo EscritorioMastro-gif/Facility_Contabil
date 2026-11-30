@@ -1,15 +1,8 @@
 import type { ExcelMapeamento, Planilha } from '@/lib/types';
 
-/** Função de cada coluna escolhida na tela (null = ainda não escolhida).
- *  Despesa e Fornecedor: planilha de despesas — débito na despesa, crédito no fornecedor. */
-export type Colunas = {
-  data: number | null;
-  valor: number | null;
-  historico: number[];
-  despesa: number | null;
-  fornecedor: number | null;
-};
-export type Funcao = 'data' | 'valor' | 'historico' | 'despesa' | 'fornecedor';
+/** Função de cada coluna escolhida na tela (null = ainda não escolhida). */
+export type Colunas = { data: number | null; valor: number | null; historico: number[] };
+export type Funcao = 'data' | 'valor' | 'historico';
 
 export type Situacao = 'entra' | 'sem_data' | 'sem_valor' | 'valor_zero';
 
@@ -23,15 +16,9 @@ export type LinhaLida = {
   /** centavos com sinal: negativo = saída, positivo = entrada */
   valor?: number;
   historico: string;
-  /** texto das colunas Despesa e Fornecedor (planilha despesa × fornecedor) */
-  despesa?: string;
-  fornecedor?: string;
 };
 
-export const SEM_COLUNAS: Colunas = { data: null, valor: null, historico: [], despesa: null, fornecedor: null };
-
-/** Escolheu Despesa e Fornecedor: D despesa, C fornecedor, sem conta de banco. */
-export const comDespesaFornecedor = (c: Colunas) => c.despesa != null && c.fornecedor != null;
+export const SEM_COLUNAS: Colunas = { data: null, valor: null, historico: [] };
 
 /** 0 → A, 25 → Z, 26 → AA. */
 export function letraColuna(i: number): string {
@@ -43,38 +30,30 @@ export function letraColuna(i: number): string {
 export function funcaoDa(colunas: Colunas, col: number): Funcao | null {
   if (colunas.data === col) return 'data';
   if (colunas.valor === col) return 'valor';
-  if (colunas.despesa === col) return 'despesa';
-  if (colunas.fornecedor === col) return 'fornecedor';
   return colunas.historico.includes(col) ? 'historico' : null;
 }
 
-/** Dá uma função à coluna. Data, Valor, Despesa e Fornecedor são de uma coluna
- *  só (escolher em outra tira da anterior); Histórico pode ter várias — os
- *  textos são juntados. */
+/** Dá uma função à coluna. Data e Valor são de uma coluna só (escolher em outra
+ *  tira da anterior); Histórico pode ter várias — os textos são juntados. */
 export function definirFuncao(colunas: Colunas, col: number, funcao: Funcao | null): Colunas {
-  const tira = (i: number | null) => (i === col ? null : i);
   const sem: Colunas = {
-    data: tira(colunas.data),
-    valor: tira(colunas.valor),
+    data: colunas.data === col ? null : colunas.data,
+    valor: colunas.valor === col ? null : colunas.valor,
     historico: colunas.historico.filter((h) => h !== col),
-    despesa: tira(colunas.despesa),
-    fornecedor: tira(colunas.fornecedor),
   };
+  if (funcao === 'data') return { ...sem, data: col };
+  if (funcao === 'valor') return { ...sem, valor: col };
   if (funcao === 'historico') return { ...sem, historico: [...sem.historico, col].sort((a, b) => a - b) };
-  if (funcao) return { ...sem, [funcao]: col };
   return sem;
 }
 
 /** Só as colunas que existem numa planilha com `n` colunas. */
 export function colunasQueCabem(colunas: Colunas, n: number): Colunas {
   const cabe = (i: number | null) => i != null && i < n;
-  const se = (i: number | null) => (cabe(i) ? i : null);
   return {
-    data: se(colunas.data),
-    valor: se(colunas.valor),
+    data: cabe(colunas.data) ? colunas.data : null,
+    valor: cabe(colunas.valor) ? colunas.valor : null,
     historico: colunas.historico.filter(cabe),
-    despesa: se(colunas.despesa),
-    fornecedor: se(colunas.fornecedor),
   };
 }
 
@@ -86,25 +65,15 @@ export function colunasIniciais(
 ): { colunas: Colunas; origem: 'anterior' | 'cabecalho' | null } {
   if (anterior) {
     const c = colunasQueCabem(
-      {
-        data: anterior.data,
-        valor: anterior.valor,
-        historico: anterior.historico,
-        despesa: anterior.despesa ?? null,
-        fornecedor: anterior.fornecedor ?? null,
-      },
+      { data: anterior.data, valor: anterior.valor, historico: anterior.historico },
       planilha.colunas,
     );
-    if (c.data != null && c.valor != null && c.historico.length) {
-      // só uma das duas coube na planilha nova: nenhuma
-      const par = comDespesaFornecedor(c) ? c : { ...c, despesa: null, fornecedor: null };
-      return { colunas: par, origem: 'anterior' };
-    }
+    if (c.data != null && c.valor != null && c.historico.length) return { colunas: c, origem: 'anterior' };
   }
   const s = planilha.sugestao;
   if (s) {
     const c = colunasQueCabem(
-      { data: s.data ?? null, valor: s.valor ?? null, historico: s.historico ?? [], despesa: null, fornecedor: null },
+      { data: s.data ?? null, valor: s.valor ?? null, historico: s.historico ?? [] },
       planilha.colunas,
     );
     if (c.data != null || c.valor != null || c.historico.length) return { colunas: c, origem: 'cabecalho' };
@@ -139,7 +108,6 @@ export function lerLinhas(planilha: Planilha, colunas: Colunas): LinhaLida[] {
       .join(' - ');
     const data = cel(colunas.data)?.d;
     const valor = cel(colunas.valor)?.v;
-    const par = comDespesaFornecedor(colunas);
     const situacao: Situacao = !data
       ? 'sem_data'
       : valor == null
@@ -154,7 +122,6 @@ export function lerLinhas(planilha: Planilha, colunas: Colunas): LinhaLida[] {
       data: data ?? undefined,
       valor: valor ?? undefined,
       historico: texto,
-      ...(par && { despesa: cel(colunas.despesa)?.t ?? '', fornecedor: cel(colunas.fornecedor)?.t ?? '' }),
     };
   });
 }
@@ -204,8 +171,7 @@ export function resumir(linhas: LinhaLida[], invertidas: ReadonlySet<number>): R
   return r;
 }
 
-/** A escolha que vai pro backend — null enquanto falta Data, Valor ou
- *  Histórico, ou quando só uma de Despesa/Fornecedor foi escolhida. */
+/** A escolha que vai pro backend — null enquanto falta Data, Valor ou Histórico. */
 export function mapeamentoFinal(
   aba: number,
   colunas: Colunas,
@@ -213,13 +179,11 @@ export function mapeamentoFinal(
   invertidas: ReadonlySet<number>,
 ): ExcelMapeamento | null {
   if (colunas.data == null || colunas.valor == null || !colunas.historico.length) return null;
-  if ((colunas.despesa == null) !== (colunas.fornecedor == null)) return null;
   return {
     aba,
     data: colunas.data,
     valor: colunas.valor,
     historico: [...colunas.historico].sort((a, b) => a - b),
-    ...(colunas.despesa != null && colunas.fornecedor != null && { despesa: colunas.despesa, fornecedor: colunas.fornecedor }),
     excluir: linhas.filter((l) => l.situacao === 'entra' && !incluida(l, invertidas)).map((l) => l.n),
   };
 }

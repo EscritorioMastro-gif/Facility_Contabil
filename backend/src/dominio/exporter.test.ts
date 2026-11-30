@@ -196,44 +196,6 @@ describe('buildDominioFile — validação', () => {
       buildDominioFile({ ...base, conta_banco: '', lancamentos: [lanc({})] }),
     ).toThrow(/conta contábil do banco/);
   });
-  it('conta da despesa com mais de 7 dígitos', () => {
-    expect(() =>
-      buildDominioFile({ ...base, lancamentos: [lanc({ conta_despesa: '12345678' })] }),
-    ).toThrow(/despesa 12345678 tem mais de 7 dígitos/);
-  });
-});
-
-describe('buildDominioFile — planilha despesa × fornecedor (migration 0036)', () => {
-  const r03 = (r: { content: Buffer }) => linhasDe(r).filter((l) => l.startsWith('03'));
-  const partidas = (r: { content: Buffer }) => r03(r).map((l) => [l.slice(9, 16), l.slice(16, 23)]);
-
-  it('débito na despesa e crédito no fornecedor, seja entrada ou saída — sem conta do banco', () => {
-    const r = buildDominioFile({
-      ...base,
-      conta_banco: '',
-      lancamentos: [
-        lanc({ ordem: 0, direction: 'saida', conta_despesa: '4105', conta_contabil: '2101' }),
-        lanc({ ordem: 1, direction: 'entrada', conta_despesa: '4.110', conta_contabil: '2105' }),
-      ],
-    });
-    expect(partidas(r)).toEqual([
-      ['0004105', '0002101'],
-      ['0004110', '0002105'],
-    ]);
-    expect(r.total_debito_cents).toBe(r.total_credito_cents);
-  });
-
-  it('lançamento sem despesa no mesmo arquivo segue a regra do banco (e aí o banco é obrigatório)', () => {
-    const lancs = [
-      lanc({ ordem: 0, direction: 'saida', conta_despesa: '4105', conta_contabil: '2101' }),
-      lanc({ ordem: 1, direction: 'saida', conta_contabil: '272' }),
-    ];
-    expect(partidas(buildDominioFile({ ...base, lancamentos: lancs }))).toEqual([
-      ['0004105', '0002101'],
-      ['0000272', '0010002'],
-    ]);
-    expect(() => buildDominioFile({ ...base, conta_banco: '', lancamentos: lancs })).toThrow(/conta contábil do banco/);
-  });
 });
 
 // --------------------------------------------------------------------------- #

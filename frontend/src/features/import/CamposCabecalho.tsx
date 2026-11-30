@@ -2,10 +2,8 @@ import { formatMoney } from '@/lib/format';
 import { origemDoSaldo } from '@/features/clients/saldo';
 import type { CabecalhoImportacao } from './useCabecalhoImportacao';
 
-/** Campos do cabeçalho da importação: cliente, conta do banco, lote, históricos e saldo inicial.
- *  `bancoOpcional`: importação Excel — a planilha despesa × fornecedor não usa
- *  a conta do banco (a tela das colunas cobra a conta se não for esse o caso). */
-export function CamposCabecalho({ cab, bancoOpcional = false }: { cab: CabecalhoImportacao; bancoOpcional?: boolean }) {
+/** Campos do cabeçalho da importação: cliente, conta do banco, lote, históricos e saldo inicial. */
+export function CamposCabecalho({ cab }: { cab: CabecalhoImportacao }) {
   const { selected } = cab;
   return (
     <>
@@ -28,7 +26,7 @@ export function CamposCabecalho({ cab, bancoOpcional = false }: { cab: Cabecalho
             </option>
           ))}
         </select>
-        {selected && !selected.banco_conta_contabil && !bancoOpcional && (
+        {selected && !selected.banco_conta_contabil && (
           <p className="hint text-amber-700">Esse cliente ainda não tem conta do banco no cadastro — digite abaixo.</p>
         )}
       </div>
@@ -44,13 +42,8 @@ export function CamposCabecalho({ cab, bancoOpcional = false }: { cab: Cabecalho
             value={cab.contaBanco}
             onChange={(e) => cab.setContaBanco(e.target.value)}
             placeholder="ex: 10002"
-            required={!bancoOpcional}
+            required
           />
-          {bancoOpcional && (
-            <p className="hint">
-              Planilha de <b>despesas × fornecedores</b> não usa: pode deixar em branco.
-            </p>
-          )}
         </div>
         <div className="col-span-2 sm:col-span-1">
           <label className="label" htmlFor="cab-lote">
