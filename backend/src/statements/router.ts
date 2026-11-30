@@ -24,7 +24,13 @@ import { sugerirClassificacoes } from '../classificacoes/memoria.js';
 import { impressaoDoExtrato } from './impressao.js';
 import { conferirTravas, type Conferencia, type PedidoTravas, type QuemEnvia } from './travas.js';
 import type { ComplementoModo } from '../dominio/complemento.js';
-import { codigoNoTexto, contaDaDespesa, lerContasDespesa, type ContaDespesa } from '../clients/contasDespesa.js';
+import {
+  aprenderContasDespesa,
+  codigoNoTexto,
+  contaDaDespesa,
+  lerContasDespesa,
+  type ContaDespesa,
+} from '../clients/contasDespesa.js';
 import { ehDespesaFornecedor } from './schema.js';
 
 const upload = multer({
@@ -223,7 +229,8 @@ export async function gravarLancamentos(
     statusFinal: 'revisao' | 'classificacao';
     /** como passou pelas travas de entrada (titular, conta, quem confirmou/liberou) */
     conferencia: Conferencia;
-    /** planilha despesa × fornecedor (migration 0036): as contas de despesa do cadastro */
+    /** planilha despesa × fornecedor (migration 0036): a memória das despesas da empresa
+     *  (texto da coluna Despesa → conta já digitada na Revisão) */
     despesa?: { contas: ContaDespesa[] };
   },
 ) {
@@ -259,9 +266,10 @@ export async function gravarLancamentos(
       : () => null;
 
   const rows = p.parsed.transactions.map((t, i) => {
-    // Planilha despesa × fornecedor: a despesa sai do cadastro (código ou nome
-    // da coluna Despesa); o fornecedor é a contrapartida — código escrito na
-    // célula ou a memória pelo nome dele (descrição, se a célula vier vazia).
+    // Planilha despesa × fornecedor: a despesa vem da memória da empresa (o
+    // que já foi digitado pra esse texto) ou do código escrito na célula; o
+    // fornecedor é a contrapartida — código na célula ou a memória pelo nome
+    // dele (descrição, se a célula vier vazia). O resto se digita na Revisão.
     const desp = p.despesa ? textoDaCelula(t.raw?.despesa) : '';
     const forn = p.despesa ? textoDaCelula(t.raw?.fornecedor) : '';
     const contaForn = forn ? codigoNoTexto(forn) : null;
@@ -356,7 +364,7 @@ async function novaImportacao(
     quem: QuemEnvia;
     /** planilha do próprio cliente: não traz CNPJ nem conta (muda só o texto da trava) */
     origem?: 'extrato' | 'planilha';
-    /** planilha despesa × fornecedor: D despesa (contas do cadastro), C fornecedor */
+    /** planilha despesa × fornecedor: D despesa, C fornecedor — sem conta de banco */
     despesaFornecedor?: boolean;
   },
 ) {
@@ -1003,6 +1011,32 @@ statementsRouter.post('/:id/export', async (req, res, next) => {
   }
 });
 
+/**
+ * Planilha despesa × fornecedor: guarda na empresa a conta digitada pra cada
+ * texto da coluna Despesa (`clients.contas_despesa`) — a próxima planilha já
+ * vem com a despesa preenchida. Só ajuda a pré-preencher: falhar não segura o
+ * salvar da Revisão.
+ */
+async function aprenderDespesas(
+  supabase: SupabaseClient,
+  clientId: string,
+  txns: Array<{ ignorado?: boolean; planilha_despesa?: string | null; conta_despesa?: string | null }>,
+) {
+  const linhas = txns.filter((t) => !t.ignorado && t.planilha_despesa && t.conta_despesa);
+  if (!linhas.length) return;
+  try {
+    const { data, error } = await supabase.from('clients').select('contas_despesa').eq('id', clientId).maybeSingle();
+    if (error) throw error;
+    if (!data) return;
+    const { memoria, mudou } = aprenderContasDespesa(lerContasDespesa(data.contas_despesa), linhas);
+    if (!mudou) return;
+    const { error: uErr } = await supabase.from('clients').update({ contas_despesa: memoria }).eq('id', clientId);
+    if (uErr) throw uErr;
+  } catch (err) {
+    logger.warn({ err, clientId }, 'falha ao guardar a memória das despesas (segue mesmo assim)');
+  }
+}
+
 // --------------------------------------------------------------------------- #
 // PATCH /:id/transactions  — edição em lote da tela de Revisão
 // --------------------------------------------------------------------------- #
@@ -1051,6 +1085,8 @@ statementsRouter.patch('/:id/transactions', async (req, res, next) => {
         });
         if (lErr) logger.warn({ err: lErr }, 'falha ao aprender memórias (segue mesmo assim)');
       }
+      // a conta da despesa também: o texto da coluna Despesa lembra a conta digitada
+      await aprenderDespesas(supabase, cur.client_id, txns);
     }
 
     const ativos = txns.filter((t) => !t.ignorado);

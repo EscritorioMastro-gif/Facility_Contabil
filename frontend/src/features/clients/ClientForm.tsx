@@ -1,18 +1,15 @@
-import { useFieldArray, useForm } from 'react-hook-form';
-import { IconLixeira, IconMais, Spinner } from '@/components/icons';
+import { useForm } from 'react-hook-form';
+import { Spinner } from '@/components/icons';
 import { Secao } from '@/components/ui';
 import type { Client, ClientInput } from '@/lib/types';
 import { ApiError } from '@/lib/api';
 import { origemDoSaldo } from './saldo';
-import { normalizarNome } from './contasDespesa';
 
 type FormValues = {
   razao_social: string;
   cnpj: string;
   dominio_code: string;
   banco_conta_contabil: string;
-  /** várias contas (despesa × fornecedor) — só pra importação Excel */
-  contas_despesa: { conta: string; nome: string }[];
   hist_code_entrada: string;
   hist_code_saida: string;
   conta_width: number;
@@ -29,7 +26,6 @@ function toDefaults(c?: Client): FormValues {
     cnpj: c?.cnpj ?? '',
     dominio_code: c?.dominio_code ?? '',
     banco_conta_contabil: c?.banco_conta_contabil ?? '',
-    contas_despesa: (c?.contas_despesa ?? []).map((x) => ({ conta: x.conta, nome: x.nome })),
     hist_code_entrada: c?.hist_code_entrada ?? '138',
     hist_code_saida: c?.hist_code_saida ?? '186',
     conta_width: c?.conta_width ?? 7,
@@ -56,11 +52,8 @@ export function ClientForm({
   const {
     register,
     handleSubmit,
-    control,
-    getValues,
     formState: { errors, dirtyFields },
   } = useForm<FormValues>({ defaultValues: toDefaults(client) });
-  const contas = useFieldArray({ control, name: 'contas_despesa' });
 
   const submit = handleSubmit((v) => {
     onSubmit({
@@ -68,10 +61,6 @@ export function ClientForm({
       cnpj: v.cnpj,
       dominio_code: v.dominio_code.trim(),
       banco_conta_contabil: v.banco_conta_contabil.trim() || null,
-      // linha deixada em branco não conta
-      contas_despesa: v.contas_despesa
-        .map((x) => ({ conta: x.conta.trim(), nome: x.nome.trim() }))
-        .filter((x) => x.conta || x.nome),
       hist_code_entrada: v.hist_code_entrada.trim() || '138',
       hist_code_saida: v.hist_code_saida.trim() || '186',
       conta_width: Number(v.conta_width) || 7,
@@ -175,88 +164,6 @@ export function ClientForm({
           />
         </div>
       </div>
-
-      {contas.fields.length === 0 ? (
-        <button
-          type="button"
-          className="btn-ghost btn-sm"
-          onClick={() => contas.append({ conta: '', nome: '' })}
-          title="Para planilha de despesas: cada conta é uma despesa, debitada contra o fornecedor"
-        >
-          <IconMais className="h-4 w-4" />
-          Adicionar várias contas de banco (despesas)
-        </button>
-      ) : (
-        <div className="space-y-3 rounded-xl border border-brand-200 bg-brand-50/40 p-4">
-          <div>
-            <p className="text-sm font-semibold text-slate-800">Várias contas (despesa × fornecedor)</p>
-            <p className="hint">
-              Só na <b>Nova importação Excel</b>: marque uma coluna da planilha como <b>Despesa</b> e outra como{' '}
-              <b>Fornecedor</b>. Cada linha vira <b>débito</b> na conta da despesa e <b>crédito</b> no fornecedor,
-              sem a conta do banco. Na coluna Despesa vale o código da conta ou o nome igual ao daqui. Extrato de
-              banco continua com a conta do banco acima.
-            </p>
-          </div>
-          <div className="space-y-2">
-            {contas.fields.map((f, i) => {
-              const erro = errors.contas_despesa?.[i];
-              return (
-                <div key={f.id}>
-                  <div className="flex items-start gap-2">
-                    <input
-                      className="input input-mono w-28 shrink-0"
-                      placeholder="conta"
-                      aria-label={`Conta da despesa ${i + 1}`}
-                      {...register(`contas_despesa.${i}.conta`, {
-                        validate: (v, all) => {
-                          const conta = v.trim();
-                          if (!conta) return all.contas_despesa[i]?.nome.trim() ? 'falta a conta' : true;
-                          if (!/^[0-9.\-/]{1,20}$/.test(conta)) return 'só números';
-                          const digitos = conta.replace(/\D/g, '');
-                          if (digitos.length > 7) return 'até 7 dígitos';
-                          const repetida = all.contas_despesa.findIndex((x) => x.conta.replace(/\D/g, '') === digitos);
-                          return repetida === i || `conta repetida (linha ${repetida + 1})`;
-                        },
-                      })}
-                    />
-                    <input
-                      className="input min-w-0 flex-1"
-                      placeholder="nome da despesa (ex: Energia elétrica)"
-                      aria-label={`Nome da despesa ${i + 1}`}
-                      {...register(`contas_despesa.${i}.nome`, {
-                        validate: (v, all) => {
-                          const nome = normalizarNome(v);
-                          if (!nome) return all.contas_despesa[i]?.conta.trim() ? 'dê um nome à conta' : true;
-                          const repetido = all.contas_despesa.findIndex((x) => normalizarNome(x.nome) === nome);
-                          return repetido === i || `nome repetido (linha ${repetido + 1})`;
-                        },
-                      })}
-                    />
-                    <button
-                      type="button"
-                      className="link-danger mt-2.5 shrink-0"
-                      onClick={() => contas.remove(i)}
-                      title="Tirar esta conta"
-                      aria-label={`Tirar a conta ${getValues(`contas_despesa.${i}.conta`) || i + 1}`}
-                    >
-                      <IconLixeira className="h-4 w-4" />
-                    </button>
-                  </div>
-                  {(erro?.conta || erro?.nome) && (
-                    <p className="mt-1 text-xs font-semibold text-red-600">
-                      {[erro.conta?.message, erro.nome?.message].filter(Boolean).join(' · ')}
-                    </p>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-          <button type="button" className="btn-ghost btn-sm" onClick={() => contas.append({ conta: '', nome: '' })}>
-            <IconMais className="h-4 w-4" />
-            Adicionar outra conta
-          </button>
-        </div>
-      )}
 
       </Secao>
 

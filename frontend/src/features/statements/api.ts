@@ -204,6 +204,9 @@ export function useSaveTransactions(statementId: string) {
     onSuccess: (data) => {
       qc.setQueryData(['statements', 'one', statementId], data);
       qc.invalidateQueries({ queryKey: ['statements'] });
+      // salvar ensina a memória das despesas do cliente (planilha despesa × fornecedor):
+      // a prévia da próxima importação Excel lê de lá
+      qc.invalidateQueries({ queryKey: ['clients'] });
     },
   });
 }

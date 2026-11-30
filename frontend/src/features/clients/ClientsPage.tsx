@@ -192,14 +192,6 @@ export function ClientsPage() {
                   <td className="px-4 py-2.5 font-mono text-xs text-slate-700">{c.dominio_code}</td>
                   <td className="px-4 py-2.5 font-mono text-xs text-slate-700">
                     {c.banco_conta_contabil ?? <span className="chip chip-amber font-sans">sem conta</span>}
-                    {!!c.contas_despesa?.length && (
-                      <span
-                        className="chip chip-brand ml-1.5 font-sans"
-                        title={c.contas_despesa.map((x) => `${x.conta} — ${x.nome}`).join('\n')}
-                      >
-                        +{c.contas_despesa.length} despesa{c.contas_despesa.length > 1 ? 's' : ''}
-                      </span>
-                    )}
                   </td>
                   <td className="px-4 py-2.5 font-mono text-xs text-slate-600">
                     {c.hist_code_entrada} / {c.hist_code_saida}

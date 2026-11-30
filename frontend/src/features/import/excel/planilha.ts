@@ -1,7 +1,7 @@
 import type { ExcelMapeamento, Planilha } from '@/lib/types';
 
 /** Função de cada coluna escolhida na tela (null = ainda não escolhida).
- *  Despesa e Fornecedor: planilha despesa × fornecedor (cadastro com várias contas). */
+ *  Despesa e Fornecedor: planilha de despesas — débito na despesa, crédito no fornecedor. */
 export type Colunas = {
   data: number | null;
   valor: number | null;
@@ -79,12 +79,10 @@ export function colunasQueCabem(colunas: Colunas, n: number): Colunas {
 }
 
 /** Colunas pra abrir a tela: as da última importação Excel do cliente, senão as
- *  achadas pelo cabeçalho da planilha. Despesa/Fornecedor só voltam se o
- *  cliente ainda tem as várias contas no cadastro (`comDespesa`). */
+ *  achadas pelo cabeçalho da planilha. */
 export function colunasIniciais(
   planilha: Planilha,
   anterior: ExcelMapeamento | null,
-  comDespesa = false,
 ): { colunas: Colunas; origem: 'anterior' | 'cabecalho' | null } {
   if (anterior) {
     const c = colunasQueCabem(
@@ -92,8 +90,8 @@ export function colunasIniciais(
         data: anterior.data,
         valor: anterior.valor,
         historico: anterior.historico,
-        despesa: comDespesa ? (anterior.despesa ?? null) : null,
-        fornecedor: comDespesa ? (anterior.fornecedor ?? null) : null,
+        despesa: anterior.despesa ?? null,
+        fornecedor: anterior.fornecedor ?? null,
       },
       planilha.colunas,
     );

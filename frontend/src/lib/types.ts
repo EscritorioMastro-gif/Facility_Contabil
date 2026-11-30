@@ -4,7 +4,8 @@ export type Client = {
   cnpj: string;
   dominio_code: string;
   banco_conta_contabil: string | null;
-  /** várias contas (despesa × fornecedor) — só pra importação Excel (migration 0036) */
+  /** memória das despesas (planilha despesa × fornecedor): texto da coluna Despesa → conta
+   *  digitada na Revisão. Preenchida sozinha ao salvar; o cadastro não edita (migration 0036) */
   contas_despesa?: ContaDespesa[];
   hist_code_entrada: string;
   hist_code_saida: string;
@@ -25,7 +26,6 @@ export type ClientInput = {
   cnpj: string;
   dominio_code: string;
   banco_conta_contabil?: string | null;
-  contas_despesa?: ContaDespesa[];
   hist_code_entrada?: string;
   hist_code_saida?: string;
   conta_width?: number;
@@ -34,7 +34,7 @@ export type ClientInput = {
   observacoes?: string | null;
 };
 
-/** Conta de despesa da empresa (planilha despesa × fornecedor): débito no Domínio. */
+/** Uma despesa já classificada (planilha despesa × fornecedor): texto da planilha e conta debitada. */
 export type ContaDespesa = { conta: string; nome: string };
 
 export type Direction = 'entrada' | 'saida';

@@ -69,8 +69,9 @@ export function ResultadoImportacao({
                 e sem mexer no saldo do cliente.
               </p>
               <p>
-                <b>{comDespesa}</b> de {result.transactions.length} já com a despesa do cadastro ·{' '}
-                <b>{comFornecedor}</b> com a conta do fornecedor. O resto você escolhe na Revisão.
+                <b>{comDespesa}</b> de {result.transactions.length} já vieram com a conta da despesa ·{' '}
+                <b>{comFornecedor}</b> com a do fornecedor (da memória ou da própria planilha). O resto você digita
+                na Revisão — e fica guardado pra próxima.
               </p>
             </div>
           ) : (

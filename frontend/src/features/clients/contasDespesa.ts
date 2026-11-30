@@ -1,7 +1,9 @@
 /**
- * Várias contas (despesa × fornecedor) — migration 0036. Mesma regra da API
+ * Planilha despesa × fornecedor — migration 0036. Mesma regra da API
  * (backend/src/clients/contasDespesa.ts), pra prévia da planilha bater com o
- * que é gravado: a coluna Despesa traz o código da conta ou o nome cadastrado.
+ * que é gravado. As contas (despesa a débito, fornecedor a crédito) são
+ * digitadas na Revisão; `clients.contas_despesa` é a memória das despesas
+ * (texto da coluna Despesa → conta), preenchida sozinha ao salvar.
  */
 import type { ContaDespesa, ExcelMapeamento, Statement } from '@/lib/types';
 
@@ -25,19 +27,11 @@ export function codigoNoTexto(texto: string | null | undefined): string | null {
   return digitos.length >= 1 && digitos.length <= CONTA_MAX ? digitos : null;
 }
 
-/** Conta da despesa: o código escrito na célula, senão o nome igual a um do cadastro. */
-export function contaDaDespesa(contas: readonly ContaDespesa[], texto: string | null | undefined): string | null {
-  const codigo = codigoNoTexto(texto);
-  if (codigo) return codigo;
+/** Conta da despesa: a que a memória guarda pra esse texto, senão o código escrito na célula. */
+export function contaDaDespesa(memoria: readonly ContaDespesa[], texto: string | null | undefined): string | null {
   const nome = normalizarNome(texto ?? '');
   if (!nome) return null;
-  return contas.find((c) => normalizarNome(c.nome) === nome)?.conta ?? null;
-}
-
-/** Nome da conta no cadastro (pra mostrar ao lado do código). */
-export function nomeDaConta(contas: readonly ContaDespesa[], conta: string | null | undefined): string | null {
-  if (!conta) return null;
-  return contas.find((c) => c.conta === conta)?.nome ?? null;
+  return memoria.find((c) => normalizarNome(c.nome) === nome)?.conta ?? codigoNoTexto(texto);
 }
 
 /** Importação Excel com as colunas Despesa e Fornecedor: D despesa, C fornecedor, sem banco. */

@@ -3,8 +3,8 @@ import { origemDoSaldo } from '@/features/clients/saldo';
 import type { CabecalhoImportacao } from './useCabecalhoImportacao';
 
 /** Campos do cabeçalho da importação: cliente, conta do banco, lote, históricos e saldo inicial.
- *  `bancoOpcional`: importação Excel de cliente com várias contas — a planilha
- *  despesa × fornecedor não usa a conta do banco. */
+ *  `bancoOpcional`: importação Excel — a planilha despesa × fornecedor não usa
+ *  a conta do banco (a tela das colunas cobra a conta se não for esse o caso). */
 export function CamposCabecalho({ cab, bancoOpcional = false }: { cab: CabecalhoImportacao; bancoOpcional?: boolean }) {
   const { selected } = cab;
   return (
@@ -31,13 +31,6 @@ export function CamposCabecalho({ cab, bancoOpcional = false }: { cab: Cabecalho
         {selected && !selected.banco_conta_contabil && !bancoOpcional && (
           <p className="hint text-amber-700">Esse cliente ainda não tem conta do banco no cadastro — digite abaixo.</p>
         )}
-        {bancoOpcional && (
-          <p className="hint">
-            Esse cliente tem {cab.contasDespesa.length} conta{cab.contasDespesa.length > 1 ? 's' : ''} de despesa no
-            cadastro: planilha de despesas × fornecedores não precisa da conta do banco (na próxima tela, marque as
-            colunas <b>Despesa</b> e <b>Fornecedor</b>).
-          </p>
-        )}
       </div>
 
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
@@ -50,9 +43,14 @@ export function CamposCabecalho({ cab, bancoOpcional = false }: { cab: Cabecalho
             className="input input-mono"
             value={cab.contaBanco}
             onChange={(e) => cab.setContaBanco(e.target.value)}
-            placeholder={bancoOpcional ? 'opcional' : 'ex: 10002'}
+            placeholder="ex: 10002"
             required={!bancoOpcional}
           />
+          {bancoOpcional && (
+            <p className="hint">
+              Planilha de <b>despesas × fornecedores</b> não usa: pode deixar em branco.
+            </p>
+          )}
         </div>
         <div className="col-span-2 sm:col-span-1">
           <label className="label" htmlFor="cab-lote">

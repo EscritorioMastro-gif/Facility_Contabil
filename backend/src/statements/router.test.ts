@@ -556,6 +556,7 @@ describe('POST /statements/excel', () => {
 describe('POST /statements/excel — planilha despesa × fornecedor (migration 0036)', () => {
   // B = histórico, C = Despesa, D = Fornecedor, E = valor
   const MAPA_DF = { aba: 0, data: 0, valor: 4, historico: [1], despesa: 2, fornecedor: 3, excluir: [] };
+  // memória das despesas da empresa: o que já foi digitado na Revisão
   const CONTAS = [
     { conta: '4105', nome: 'Energia Elétrica' },
     { conta: '4110', nome: 'Aluguel' },
@@ -567,11 +568,11 @@ describe('POST /statements/excel — planilha despesa × fornecedor (migration 0
     account_id: null,
     titular_doc: null,
     transactions: [
-      // nome igual ao do cadastro (sem acento e em maiúsculas também vale) + fornecedor da memória
+      // despesa que a memória conhece (sem acento e em maiúsculas também vale) + fornecedor da memória
       { date: '2026-07-02', description: 'NF 10', amount_cents: 35000, direction: 'saida' as const, raw: { linha: 2, despesa: 'ENERGIA ELETRICA', fornecedor: 'CEMIG' } },
       // código na célula + fornecedor com código
       { date: '2026-07-03', description: 'NF 11', amount_cents: 200000, direction: 'entrada' as const, raw: { linha: 3, despesa: '4110 - Aluguel', fornecedor: '2105' } },
-      // despesa que não está no cadastro + fornecedor que a memória não conhece
+      // despesa e fornecedor que a empresa nunca classificou: ficam pra Revisão
       { date: '2026-07-04', description: 'NF 12', amount_cents: 1500, direction: 'saida' as const, raw: { linha: 4, despesa: 'Material', fornecedor: 'KALUNGA' } },
     ],
   };
@@ -607,7 +608,7 @@ describe('POST /statements/excel — planilha despesa × fornecedor (migration 0
     );
   }
 
-  it('sem conta do banco: despesa pelo cadastro (nome ou código), fornecedor pela memória ou código', async () => {
+  it('sem conta do banco: despesa pela memória ou código na célula, fornecedor pela memória ou código', async () => {
     mockedParserExcel.mockResolvedValue(lidos);
     const { app, ops } = appDespesas();
     const res = await importar(app);
@@ -625,7 +626,7 @@ describe('POST /statements/excel — planilha despesa × fornecedor (migration 0
     ]);
   });
 
-  it('planilha comum de cliente com várias contas continua pedindo a conta do banco', async () => {
+  it('planilha comum (sem as colunas Despesa e Fornecedor) continua pedindo a conta do banco', async () => {
     const { app, ops } = appDespesas();
     const res = await importar(app, { mapeamento: MAPA });
     expect(res.status).toBe(400);
@@ -647,7 +648,7 @@ describe('POST /statements/excel — planilha despesa × fornecedor (migration 0
     expect(mockedParserExcel).not.toHaveBeenCalled();
   });
 
-  it('planilha comum de cliente com várias contas: segue a regra do banco, sem os campos novos', async () => {
+  it('planilha comum de empresa que já tem memória de despesas: segue a regra do banco, sem os campos novos', async () => {
     mockedParserExcel.mockResolvedValue({ ...lidos, transactions: lidos.transactions.slice(0, 1) });
     const { app, ops } = appDespesas();
     const res = await importar(app, { banco: '10002', mapeamento: MAPA });
@@ -1278,6 +1279,74 @@ describe('PATCH /statements/:id/transactions', () => {
     expect(res.status).toBe(200);
     const learn = rpcOps.find((o) => o.fn === 'learn_classifications');
     expect((learn?.args.p_rows as Array<{ pattern: string }>).map((r) => r.pattern)).toEqual(['CEMIG', 'TARIFA']);
+  });
+
+  describe('planilha despesa × fornecedor: a Revisão ensina a conta de cada despesa', () => {
+    function appQueAprende(txns: unknown[], memoria: unknown) {
+      const { client, ops } = makeFakeSupabase(
+        (op) => {
+          if (op.table === 'transactions') return { data: txns, error: null };
+          if (op.table === 'statements') return { data: { id: 's1', client_id: 'c1', saldo_inicial: '0' }, error: null };
+          if (op.table === 'clients' && op.verb === 'select') return { data: { contas_despesa: memoria }, error: null };
+          return { data: null, error: null };
+        },
+        () => ({ error: null }),
+        () => ({ data: 1, error: null }),
+      );
+      const app = express();
+      app.use(express.json());
+      app.use((req, _res, next) => {
+        req.auth = { userId: 'u1', email: 'a@b.com', token: 't' };
+        req.escritorioId = 'esc-1';
+        req.supabase = client;
+        next();
+      });
+      app.use('/statements', statementsRouter);
+      app.use(errorHandler);
+      const salvar = () =>
+        request(app).patch('/statements/s1/transactions').send({ updates: [{ id: U1, conta_contabil: '2101', conta_despesa: '4105' }] });
+      return { salvar, ops };
+    }
+    const linha = (over: Record<string, unknown>) => ({
+      id: U1, ordem: 0, direction: 'saida', valor: '10.00', ignorado: false, descricao_raw: 'NF',
+      conta_contabil: '2101', hist_code: '186', planilha_fornecedor: 'CEMIG', ...over,
+    });
+
+    it('guarda na empresa "texto da planilha → conta digitada", mantendo o que já sabia', async () => {
+      const { salvar, ops } = appQueAprende(
+        [
+          linha({ planilha_despesa: 'Energia Elétrica', conta_despesa: '4105' }),
+          linha({ id: U2, ordem: 1, planilha_despesa: 'Material', conta_despesa: '4120' }),
+          // inativada e linha ainda sem conta não ensinam nada
+          linha({ id: 't3', ordem: 2, planilha_despesa: 'Frete', conta_despesa: '4130', ignorado: true }),
+          linha({ id: 't4', ordem: 3, planilha_despesa: 'Internet', conta_despesa: null }),
+        ],
+        [{ conta: '4110', nome: 'Aluguel' }],
+      );
+      expect((await salvar()).status).toBe(200);
+      const gravou = ops.find((o) => o.table === 'clients' && o.verb === 'update');
+      expect(gravou?.filters).toEqual([['id', 'c1']]);
+      expect(gravou?.payload).toEqual({
+        contas_despesa: [
+          { conta: '4110', nome: 'Aluguel' },
+          { conta: '4105', nome: 'Energia Elétrica' },
+          { conta: '4120', nome: 'Material' },
+        ],
+      });
+    });
+
+    it('nada novo (ou extrato de banco, sem coluna Despesa): não mexe no cadastro', async () => {
+      const sabido = appQueAprende(
+        [linha({ planilha_despesa: 'ALUGUEL', conta_despesa: '4110' })],
+        [{ conta: '4110', nome: 'Aluguel' }],
+      );
+      expect((await sabido.salvar()).status).toBe(200);
+      expect(sabido.ops.some((o) => o.table === 'clients' && o.verb === 'update')).toBe(false);
+
+      const banco = appQueAprende([linha({ planilha_fornecedor: null })], []);
+      expect((await banco.salvar()).status).toBe(200);
+      expect(banco.ops.some((o) => o.table === 'clients')).toBe(false);
+    });
   });
 
   it('limpa a conta contábil (string vazia -> null)', async () => {

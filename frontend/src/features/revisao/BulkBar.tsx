@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { ComplementoModo, ContaDespesa } from '@/lib/types';
+import type { ComplementoModo } from '@/lib/types';
 
 type Dir = 'entrada' | 'saida';
 
@@ -18,7 +18,6 @@ export function BulkBar({
   complementoModo,
   onComplementoModo,
   savingModo,
-  contasDespesa,
   onApplyDespesa,
 }: {
   onApplyConta: (dir: Dir, conta: string) => void;
@@ -27,8 +26,8 @@ export function BulkBar({
   complementoModo: ComplementoModo;
   onComplementoModo: (m: ComplementoModo) => void;
   savingModo: boolean;
-  /** planilha despesa × fornecedor: contas de despesa do cadastro (débito) */
-  contasDespesa?: ContaDespesa[] | null;
+  /** planilha despesa × fornecedor: aplica a conta da despesa (débito) em massa;
+   *  com ele, a "Conta contábil" é a do fornecedor (crédito) */
   onApplyDespesa?: (dir: Dir, conta: string) => void;
 }) {
   const [conta, setConta] = useState('');
@@ -49,19 +48,22 @@ export function BulkBar({
           </select>
         </label>
 
-        {contasDespesa && onApplyDespesa && (
+        {onApplyDespesa && (
           <label className="flex flex-col">
             <span className="field-label">Despesa (débito)</span>
             <div className="flex gap-1">
-              <select className="input h-9 w-44" value={despesa} onChange={(e) => setDespesa(e.target.value)}>
-                <option value="">escolha…</option>
-                {contasDespesa.map((c) => (
-                  <option key={c.conta} value={c.conta}>
-                    {c.conta} — {c.nome}
-                  </option>
-                ))}
-              </select>
-              <button className="btn-ghost btn-sm h-9" disabled={!despesa} onClick={() => onApplyDespesa(dir, despesa)}>
+              <input
+                className="input input-mono h-9 w-32"
+                value={despesa}
+                inputMode="numeric"
+                onChange={(e) => setDespesa(e.target.value)}
+                placeholder="ex: 4105"
+              />
+              <button
+                className="btn-ghost btn-sm h-9"
+                disabled={!despesa.trim()}
+                onClick={() => onApplyDespesa(dir, despesa.trim())}
+              >
                 aplicar
               </button>
             </div>
@@ -69,7 +71,7 @@ export function BulkBar({
         )}
 
         <label className="flex flex-col">
-          <span className="field-label">{contasDespesa ? 'Fornecedor (crédito)' : 'Conta contábil'}</span>
+          <span className="field-label">{onApplyDespesa ? 'Fornecedor (crédito)' : 'Conta contábil'}</span>
           <div className="flex gap-1">
             <input
               className="input input-mono h-9 w-32"

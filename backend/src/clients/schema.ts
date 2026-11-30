@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import { isValidCnpjOrCpf, onlyDigits } from '../lib/br.js';
-import { contasDespesaSchema } from './contasDespesa.js';
 
 const contaContabil = z
   .string()
@@ -53,8 +52,6 @@ export const clientCreateSchema = z.object({
     .trim()
     .regex(/^\d{1,7}$/, 'código Domínio deve ser numérico (até 7 dígitos)'),
   banco_conta_contabil: contaContabil.optional().nullable(),
-  /** várias contas (despesa × fornecedor) — só pra importação Excel (migration 0036) */
-  contas_despesa: contasDespesaSchema.default([]),
   hist_code_entrada: histCode.default('138'),
   hist_code_saida: histCode.default('186'),
   conta_width: z.coerce.number().int().min(1).max(20).default(7),

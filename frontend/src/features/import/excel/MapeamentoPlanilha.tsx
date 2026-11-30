@@ -38,10 +38,9 @@ export function MapeamentoPlanilha({
   linhas: LinhaLida[];
   invertidas: ReadonlySet<number>;
   onInverter: (n: number) => void;
-  /** várias contas do cadastro: libera as funções Despesa e Fornecedor */
+  /** memória das despesas do cliente (texto da planilha → conta), pra prévia de cada linha */
   contasDespesa?: ContaDespesa[];
 }) {
-  const podeDespesa = contasDespesa.length > 0 || colunas.despesa != null || colunas.fornecedor != null;
   const par = comDespesaFornecedor(colunas);
   const [filtro, setFiltro] = useState<Filtro>('todas');
 
@@ -129,8 +128,8 @@ export function MapeamentoPlanilha({
                       <option value="data">Data</option>
                       <option value="valor">Valor</option>
                       <option value="historico">Histórico</option>
-                      {podeDespesa && <option value="despesa">Despesa (débito)</option>}
-                      {podeDespesa && <option value="fornecedor">Fornecedor (crédito)</option>}
+                      <option value="despesa">Despesa (débito)</option>
+                      <option value="fornecedor">Fornecedor (crédito)</option>
                     </select>
                   </th>
                 );
@@ -213,24 +212,18 @@ function Resultado({ l, vai, contas }: { l: LinhaLida; vai: boolean; contas: Con
       <>
         <span className="tabular-nums text-slate-500">{formatDate(l.data!)}</span>{' '}
         <span className="chip chip-brand tabular-nums">{formatMoney(Math.abs(l.valor!))}</span>{' '}
-        {conta ? (
-          <span className="font-mono text-xs text-slate-600" title={l.despesa}>
-            D {conta}
-          </span>
-        ) : (
-          <span
-            className="chip chip-amber"
-            title={
-              l.despesa
-                ? `"${l.despesa}" não bate com nenhuma conta do cadastro — escolha na Revisão`
-                : 'Sem despesa na planilha — escolha na Revisão'
-            }
-          >
-            D ?
-          </span>
-        )}{' '}
+        <span
+          className="text-xs text-slate-600"
+          title={
+            conta
+              ? `${l.despesa} — conta ${conta} (memória ou código na planilha)`
+              : 'A conta desta despesa você digita na Revisão; ela fica guardada pra próxima planilha'
+          }
+        >
+          D {conta ? <span className="font-mono">{conta}</span> : (l.despesa ?? '').slice(0, 18) || '—'}
+        </span>{' '}
         <span className="text-xs text-slate-500" title={l.fornecedor}>
-          · C {l.fornecedor ? l.fornecedor.slice(0, 18) : '?'}
+          · C {l.fornecedor ? l.fornecedor.slice(0, 18) : '—'}
         </span>
       </>
     );

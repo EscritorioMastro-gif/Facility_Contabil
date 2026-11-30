@@ -5,13 +5,15 @@
 -- não é de banco, e sim de despesas a pagar — cada linha é DÉBITO numa conta
 -- de despesa e CRÉDITO no fornecedor. Uma conta de banco fixa não serve.
 --
--- - clients.contas_despesa: as contas de despesa da empresa, com nome
---   ([{conta, nome}]), cadastradas no botão "Adicionar várias contas de banco".
 -- - Só na Nova importação Excel: o operador marca uma coluna como Despesa e
 --   outra como Fornecedor (excel_mapeamento.despesa / .fornecedor). Cada linha
---   guarda o texto das duas colunas e a conta da despesa achada no cadastro
---   (pelo código ou pelo nome). A conta do fornecedor vai em conta_contabil,
---   como a contrapartida de sempre (a memória aprende pelo fornecedor).
+--   guarda o texto das duas colunas; as duas contas são digitadas na Revisão,
+--   linha a linha: conta_despesa (débito) e conta_contabil (crédito, a
+--   contrapartida de sempre — a memória aprende pelo nome do fornecedor).
+-- - clients.contas_despesa: a MEMÓRIA das despesas da empresa ([{conta, nome}],
+--   nome = texto da coluna Despesa). Quem preenche é o salvar da Revisão; não
+--   tem tela de cadastro (a primeira versão tinha um botão no cadastro, tirado
+--   no mesmo dia: o pedido era digitar as contas na hora, não cadastrar antes).
 -- - No arquivo do Domínio: D conta_despesa, C conta_contabil — seja entrada
 --   ou saída. Extrato de banco continua igual (conta_despesa fica null).
 -- ==========================================================================

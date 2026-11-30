@@ -60,12 +60,11 @@ export function ExcelImportPage() {
   const linhas = useMemo(() => (planilha ? lerLinhas(planilha, colunas) : []), [planilha, colunas]);
   const resumo = useMemo(() => resumir(linhas, invertidas), [linhas, invertidas]);
   const mapeamento = planilha ? mapeamentoFinal(planilha.aba, colunas, linhas, invertidas) : null;
-  // cliente com várias contas (despesa × fornecedor): a conta do banco pode ficar
-  // em branco, se a planilha for de despesas (colunas Despesa e Fornecedor)
-  const temDespesas = cab.contasDespesa.length > 0;
+  // planilha de despesas (colunas Despesa e Fornecedor) não usa a conta do banco:
+  // ela pode ficar em branco aqui, e a tela das colunas cobra se não for o caso
   const despesaFornecedor = comDespesaFornecedor(colunas);
   const semBanco = !cab.contaBanco.trim();
-  const cabecalhoPronto = !!cab.clientId && (!semBanco || temDespesas);
+  const cabecalhoPronto = !!cab.clientId;
 
   function escolherColunas(e: React.FormEvent) {
     e.preventDefault();
@@ -79,7 +78,7 @@ export function ExcelImportPage() {
       { file, client_id: cab.clientId },
       {
         onSuccess: (r) => {
-          const ini = colunasIniciais(r.planilha, r.mapeamento_anterior, temDespesas);
+          const ini = colunasIniciais(r.planilha, r.mapeamento_anterior);
           setLida({ file, planilha: r.planilha });
           setColunas(ini.colunas);
           setOrigemColunas(ini.origem);
@@ -228,15 +227,12 @@ export function ExcelImportPage() {
             vira entrada.</b> Linhas sem data ou sem valor (cabeçalho, títulos, totais) ficam de fora
             sozinhas.
           </p>
-          {temDespesas && (
-            <p>
-              <b>Planilha de despesas?</b> Marque a coluna da <b>Despesa (débito)</b> e a do{' '}
-              <b>Fornecedor (crédito)</b>: cada linha vira débito na conta da despesa e crédito no fornecedor, seja
-              entrada ou saída, sem a conta do banco. Na coluna Despesa vale o código da conta ou o nome igual ao do
-              cadastro ({cab.contasDespesa.length} conta{cab.contasDespesa.length > 1 ? 's' : ''}); a conta do
-              fornecedor vem da memória ou você digita na Revisão.
-            </p>
-          )}
+          <p>
+            <b>Planilha de despesas?</b> Marque a coluna da <b>Despesa (débito)</b> e a do{' '}
+            <b>Fornecedor (crédito)</b>: cada linha vira débito na conta da despesa e crédito no fornecedor, seja
+            entrada ou saída, sem a conta do banco. As duas contas você digita na <b>Revisão</b>, linha a linha — o
+            que digitar fica guardado e a próxima planilha já vem preenchida.
+          </p>
           {origemColunas === 'anterior' && (
             <p className="alert alert-success">
               Colunas da última importação Excel deste cliente — confira se a planilha continua do
@@ -310,7 +306,7 @@ export function ExcelImportPage() {
       <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_19rem]">
         <form onSubmit={escolherColunas} className="card animate-fade-up space-y-7 p-6 sm:p-7">
           <Secao numero={1} titulo="Cliente e parâmetros do Domínio">
-            <CamposCabecalho cab={cab} bancoOpcional={temDespesas} />
+            <CamposCabecalho cab={cab} bancoOpcional />
           </Secao>
 
           <div className="divider" />
@@ -347,12 +343,10 @@ export function ExcelImportPage() {
             entrada.
           </PassoAjuda>
           <PassoAjuda n={3}>A escolha de colunas volta pronta na próxima planilha do mesmo cliente.</PassoAjuda>
-          {temDespesas && (
-            <PassoAjuda n={4}>
-              Planilha de despesas: marque as colunas <b>Despesa</b> e <b>Fornecedor</b> — débito na despesa, crédito
-              no fornecedor, sem a conta do banco.
-            </PassoAjuda>
-          )}
+          <PassoAjuda n={4}>
+            Planilha de despesas: marque as colunas <b>Despesa</b> e <b>Fornecedor</b> — débito na despesa, crédito no
+            fornecedor, sem a conta do banco. As contas você digita na Revisão.
+          </PassoAjuda>
           <NotaContaBanco cab={cab} />
         </Ajuda>
       </div>

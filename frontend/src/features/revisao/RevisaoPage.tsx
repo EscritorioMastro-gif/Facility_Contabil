@@ -10,7 +10,7 @@ import { useToast } from '@/lib/toast';
 import { useAtalhoSalvar } from '@/lib/useAtalhoSalvar';
 import { ApiError } from '@/lib/api';
 import { formatDate, formatMoney } from '@/lib/format';
-import type { ContaDespesa, Transaction } from '@/lib/types';
+import type { Transaction } from '@/lib/types';
 import {
   type SaldoDoCliente,
   useGenerateDominio,
@@ -21,8 +21,7 @@ import {
 import { SaldoReconciliacao } from '@/features/statements/SaldoReconciliacao';
 import { ReimportarExtrato } from '@/features/statements/ReimportarExtrato';
 import { useClassificacoes } from '@/features/classificacao/api';
-import { useClient } from '@/features/clients/api';
-import { ehDespesaFornecedor, nomeDaConta, normalizarNome } from '@/features/clients/contasDespesa';
+import { ehDespesaFornecedor, normalizarNome } from '@/features/clients/contasDespesa';
 import { BulkBar } from './BulkBar';
 import { TransactionRow } from './TransactionRow';
 import { useRevisaoDraft } from './useRevisaoDraft';
@@ -66,8 +65,6 @@ export function RevisaoPage() {
   // extratos que vieram do módulo Classificação trazem a categoria de cada
   // lançamento — mostra o nome como contexto pra escolher a conta contábil.
   const clientId = data?.statement.client_id;
-  const { data: cliente } = useClient(despesaFornecedor ? clientId : undefined);
-  const contasDespesa: ContaDespesa[] | null = despesaFornecedor ? (cliente?.contas_despesa ?? []) : null;
   const { data: entradasClassif } = useClassificacoes(clientId, 'entrada');
   const { data: saidasClassif } = useClassificacoes(clientId, 'saida');
   const classificacaoPorId = useMemo(() => {
@@ -139,19 +136,18 @@ export function RevisaoPage() {
   function applyDespesa(dir: 'entrada' | 'saida', conta: string) {
     patchMany((tx) => tx.direction === dir && !get(tx.id).ignorado, { conta_despesa: conta });
   }
-  /** Escolheu a despesa de uma linha: as outras com o mesmo texto na coluna
-   *  Despesa da planilha, ainda sem despesa, vão junto (dá pra trocar uma a uma). */
-  function escolherDespesa(txn: Transaction, conta: string) {
-    const texto = normalizarNome(txn.planilha_despesa ?? '');
+  /** Digitou a conta de uma linha e saiu do campo: as outras linhas com o mesmo
+   *  texto na planilha (mesma despesa, ou mesmo fornecedor) que ainda estão em
+   *  branco recebem a mesma conta. Linha já preenchida não muda. */
+  function preencherIguais(txn: Transaction, campo: 'conta_despesa' | 'conta_contabil') {
+    const daPlanilha = (t: Transaction) =>
+      normalizarNome((campo === 'conta_despesa' ? t.planilha_despesa : t.planilha_fornecedor) ?? '');
+    const texto = daPlanilha(txn);
+    const conta = get(txn.id)[campo].trim();
+    if (!texto || !conta) return;
     patchMany(
-      (tx) =>
-        tx.id === txn.id ||
-        (!!conta &&
-          !!texto &&
-          normalizarNome(tx.planilha_despesa ?? '') === texto &&
-          !get(tx.id).conta_despesa &&
-          !get(tx.id).ignorado),
-      { conta_despesa: conta },
+      (tx) => tx.id !== txn.id && daPlanilha(tx) === texto && !get(tx.id)[campo].trim() && !get(tx.id).ignorado,
+      { [campo]: conta },
     );
   }
   function applyHist(dir: 'entrada' | 'saida', hist: string) {
@@ -281,12 +277,11 @@ export function RevisaoPage() {
             complementoModo={complementoModo}
             onComplementoModo={(m) => header.mutate({ complemento_modo: m })}
             savingModo={header.isPending}
-            contasDespesa={contasDespesa}
-            onApplyDespesa={applyDespesa}
+            onApplyDespesa={despesaFornecedor ? applyDespesa : undefined}
           />
         </div>
-        {contasDespesa ? (
-          <ResumoDespesas transactions={transactions} get={get} contas={contasDespesa} />
+        {despesaFornecedor ? (
+          <ResumoDespesas transactions={transactions} get={get} />
         ) : (
           <SaldoReconciliacao
             transactions={transactions}
@@ -336,8 +331,8 @@ export function RevisaoPage() {
               <th className="px-2 py-2">Histórico do extrato</th>
               <th className="px-2 py-2 text-right">Valor</th>
               <th className="px-2 py-2">Tipo</th>
-              <th className="px-2 py-2">{contasDespesa ? 'Despesa (débito)' : 'Classificação'}</th>
-              <th className="px-2 py-2">{contasDespesa ? 'Fornecedor (crédito)' : 'Conta contábil'}</th>
+              <th className="px-2 py-2">{despesaFornecedor ? 'Despesa (débito)' : 'Classificação'}</th>
+              <th className="px-2 py-2">{despesaFornecedor ? 'Fornecedor (crédito)' : 'Conta contábil'}</th>
               <th className="px-2 py-2">Cód. hist.</th>
               <th className="px-2 py-2">Complemento</th>
               <th className="px-2 py-2">No arquivo →</th>
@@ -353,8 +348,8 @@ export function RevisaoPage() {
                 onPatch={(p) => patchRow(txn.id, p)}
                 complementoModo={complementoModo}
                 classificacaoNome={txn.classificacao_id ? classificacaoPorId.get(txn.classificacao_id) : null}
-                contasDespesa={contasDespesa}
-                onDespesa={(conta) => escolherDespesa(txn, conta)}
+                despesaFornecedor={despesaFornecedor}
+                onSairDaConta={(campo) => preencherIguais(txn, campo)}
               />
             ))}
           </tbody>
@@ -395,7 +390,7 @@ export function RevisaoPage() {
             </span>
           ) : stats.pend > 0 ? (
             despesaFornecedor ? (
-              `${stats.pend} lançamento(s) ainda sem despesa, fornecedor ou código de histórico.`
+              `${stats.pend} lançamento(s) ainda sem a conta da despesa, a do fornecedor ou o código de histórico.`
             ) : (
               `${stats.pend} lançamento(s) ainda sem conta contábil ou código de histórico.`
             )
@@ -424,7 +419,7 @@ export function RevisaoPage() {
               ? 'Salve as alterações primeiro'
               : stats.pend > 0
                 ? despesaFornecedor
-                  ? 'Escolha a despesa e o fornecedor dos lançamentos pendentes'
+                  ? 'Digite a conta da despesa e a do fornecedor dos lançamentos pendentes'
                   : 'Classifique os lançamentos pendentes'
                 : 'Gera o .txt no Leiaute Domínio'
           }
@@ -501,7 +496,9 @@ function HeaderForm({
       {semBanco && (
         <p className="mt-1 text-xs leading-relaxed text-slate-500">
           Planilha de despesas × fornecedores: cada lançamento vai a <b>débito</b> da despesa e a <b>crédito</b> do
-          fornecedor, sem conta do banco. Gerar o arquivo não mexe no saldo do cliente.
+          fornecedor, sem conta do banco. Digite as duas contas em cada linha — ao sair do campo, as linhas com a
+          mesma despesa (ou o mesmo fornecedor) ainda em branco recebem a mesma conta, e o que você salvar fica
+          guardado pra próxima planilha. Gerar o arquivo não mexe no saldo do cliente.
         </p>
       )}
       <div className="mt-3 flex flex-wrap items-end gap-3">
@@ -543,25 +540,26 @@ function HeaderForm({
   );
 }
 
-/** Planilha despesa × fornecedor: quanto vai pra cada despesa (no lugar do saldo do banco). */
+/** Planilha despesa × fornecedor: quanto vai pra cada conta de despesa (no lugar do saldo do banco). */
 function ResumoDespesas({
   transactions,
   get,
-  contas,
 }: {
   transactions: Transaction[];
   get: (id: string) => { conta_despesa: string; ignorado: boolean };
-  contas: ContaDespesa[];
 }) {
   const grupos = useMemo(() => {
-    const m = new Map<string, { n: number; cents: number }>();
+    // nome = o texto da coluna Despesa da planilha (o primeiro que usar a conta)
+    const m = new Map<string, { n: number; cents: number; nome: string }>();
     for (const t of transactions) {
       const d = get(t.id);
       if (d.ignorado) continue;
-      const g = m.get(d.conta_despesa) ?? { n: 0, cents: 0 };
+      const conta = d.conta_despesa.trim();
+      const g = m.get(conta) ?? { n: 0, cents: 0, nome: '' };
       g.n++;
       g.cents += Math.round(Number(t.valor) * 100);
-      m.set(d.conta_despesa, g);
+      g.nome ||= t.planilha_despesa ?? '';
+      m.set(conta, g);
     }
     return [...m.entries()].sort((a, b) => (a[0] ? (b[0] ? b[1].cents - a[1].cents : -1) : 1));
   }, [transactions, get]);
@@ -581,10 +579,10 @@ function ResumoDespesas({
                 {conta ? (
                   <>
                     <span className="font-mono text-xs font-semibold text-slate-700">{conta}</span>{' '}
-                    <span className="text-slate-600">{nomeDaConta(contas, conta) ?? 'fora do cadastro'}</span>
+                    <span className="text-slate-600">{g.nome}</span>
                   </>
                 ) : (
-                  <span className="chip chip-amber">sem despesa</span>
+                  <span className="chip chip-amber">sem a conta da despesa</span>
                 )}
               </td>
               <td className="py-1.5 text-right text-xs tabular-nums text-slate-500">{g.n}</td>
