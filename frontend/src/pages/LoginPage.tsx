@@ -1,8 +1,7 @@
 import { useState } from 'react';
-import { Navigate, useLocation } from 'react-router-dom';
+import { Navigate } from 'react-router-dom';
 import { useAuth } from '@/auth/useAuth';
 import { supabase } from '@/lib/supabase';
-import { destinoSeguro } from '@/lib/destino';
 import { avisoDeInatividadePendente } from '@/auth/inatividade';
 import { IconChave, IconEmail, IconSetaDireita, IconSetaEsquerda, Spinner } from '@/components/icons';
 import { AuthShell, CampoIcone, CampoSenha } from './AuthShell';
@@ -19,7 +18,6 @@ function traduzir(msg: string): string {
 
 export function LoginPage() {
   const { session, signIn } = useAuth();
-  const location = useLocation();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -28,10 +26,8 @@ export function LoginPage() {
   const [aviso, setAviso] = useState<string | null>(null);
   const [saiuPorInatividade] = useState(avisoDeInatividadePendente);
 
-  if (session) {
-    const to = destinoSeguro((location.state as { from?: { pathname?: unknown } } | null)?.from?.pathname);
-    return <Navigate to={to} replace />;
-  }
+  // quem acabou de entrar vai sempre para a tela inicial, seja qual for a página de onde veio
+  if (session) return <Navigate to="/" replace />;
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();

@@ -1,11 +1,10 @@
 import type { ReactNode } from 'react';
-import { Navigate, useLocation } from 'react-router-dom';
+import { Navigate } from 'react-router-dom';
 import { useAuth } from './useAuth';
 import { AreaBloqueada } from '@/components/AreaBloqueada';
 
 export function RequireAuth({ children }: { children: ReactNode }) {
   const { session, loading, precisaDefinirSenha } = useAuth();
-  const location = useLocation();
 
   if (loading) {
     return (
@@ -19,7 +18,7 @@ export function RequireAuth({ children }: { children: ReactNode }) {
   }
 
   if (!session) {
-    return <Navigate to="/login" state={{ from: location }} replace />;
+    return <Navigate to="/login" replace />;
   }
 
   // cliente que entrou pelo link do convite: primeiro cria a senha
