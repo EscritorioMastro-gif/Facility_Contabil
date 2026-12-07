@@ -4,8 +4,17 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from app.parsers.bradesco import eh_codigo_bradesco, eh_extrato_bradesco, sem_dia_no_fim, sem_ultimos_lancamentos
+from app.parsers.bradesco import (
+    com_ultimos_do_periodo,
+    eh_codigo_bradesco,
+    eh_extrato_bradesco,
+    periodo_do_cabecalho,
+    sem_dia_no_fim,
+    sem_ultimos_lancamentos,
+)
 from app.parsers.ofx import parse_ofx
+from app.parsers.pdf import _parse_signed_pdf
+from app.schemas import NormalizedTransaction, ParseResult
 
 
 def _descricoes(*textos: str) -> list[str]:
@@ -108,3 +117,119 @@ def test_sem_a_secao_nada_muda():
     assert sem_ultimos_lancamentos("Extrato de: Ag: 263 | CC: 1\n01/09/2026 PIX 10,00", [[]]) is None
     # "últimos lançamentos" no meio de uma linha (descrição) não é o título da seção
     assert sem_ultimos_lancamentos("01/09/2026 AJUSTE ULTIMOS LANCAMENTOS DO MES 10,00", [[]]) is None
+
+
+# --- "Últimos Lançamentos" dentro do período (2026-12-07) ------------------- #
+# Extrato de 01/07 a 31/07 tirado em 03/08: o Total do período parou em 29/07 e
+# o dia 31/07 veio só na seção "Últimos Lançamentos". O OFX do mesmo extrato
+# tem os três lançamentos de 31/07; o PDF tem que ter também. Mesmo desenho do
+# PDF do Net Empresa, dados fictícios.
+_JULHO = """   Extrato de: Ag: 263 | CC: 0123456-7 | Entre 01/07/2026 e 31/07/2026
+
+   Data    Lançamento             Dcto.     Crédito (R$) Débito (R$) Saldo (R$)
+   30/06/2026 SALDO ANTERIOR                                          1.000,00
+   01/07/2026 RENTAB.INVEST FACILCRED* 1111111  0,20                  1.000,20
+           PAGTO ELETRON COBRANCA
+                                  58                      -100,00     900,20
+           EMPRESA FICTICIA LTDA
+   29/07/2026 RENTAB.INVEST FACILCRED* 2222222  0,06                   900,26
+           PIX ENVIADO
+                                  1302204                  -64,18     836,08
+           DES: Fulano de Tal 29/07
+   Total                                      0,26        -164,18     836,08
+   Os dados acima têm como base 03/08/2026 às 15h44 e estão sujeitos a alterações.
+   Últimos Lançamentos
+    Data    Lançamento             Dcto.    Crédito (R$) Débito (R$) Saldo (R$)
+   29/07/2026 SALDO ANTERIOR                                           836,08
+   31/07/2026 RENTAB.INVEST FACILCRED* 2222222   0,04                  836,12
+           TARIFA REGISTRO COBRANCA
+                                  9059044                    -1,80     834,32
+           QUANDO DO REGISTRO 00000001
+           PIX QR CODE DINAMICO
+                                  801252                   -195,09     639,23
+           DES: ORGAO PUBLICO FICTICIO 31/07
+   Total                                         0,04        -196,89   639,23
+   Saldos Invest Fácil / Plus
+    Data    Histórico                                                Valor (R$)
+   30/07/2026 SALDO INVEST FÁCIL                                       835,00
+   31/07/2026 SALDO INVEST FÁCIL                                       640,00
+"""
+
+
+def _ler(texto: str) -> ParseResult:
+    """O que o parse_pdf faz com o texto (sem as palavras por posição)."""
+    corte = sem_ultimos_lancamentos(texto, [[]])
+    assert corte is not None
+    return com_ultimos_do_periodo(texto, _parse_signed_pdf(corte[0]), _parse_signed_pdf(texto))
+
+
+def _resumo(r: ParseResult) -> list[tuple[str, str, int]]:
+    return [(t.date, t.direction, t.amount_cents) for t in r.transactions]
+
+
+def test_ultimos_lancamentos_dentro_do_periodo_entram():
+    assert _resumo(_ler(_JULHO)) == [
+        ("2026-07-01", "entrada", 20),
+        ("2026-07-01", "saida", 10_000),
+        ("2026-07-29", "entrada", 6),
+        ("2026-07-29", "saida", 6_418),
+        # da seção "Últimos Lançamentos": 31/07 está dentro de 01/07 a 31/07
+        ("2026-07-31", "entrada", 4),
+        ("2026-07-31", "saida", 180),
+        ("2026-07-31", "saida", 19_509),
+    ]
+
+
+def test_ultimos_lancamentos_depois_do_periodo_continuam_fora():
+    # o extrato de setembro tirado em 25/11: o 24/11 é do extrato de novembro
+    setembro = _ler(_TEXTO)
+    assert [t.date for t in setembro.transactions] == ["2026-09-30"]
+
+
+def test_periodo_do_cabecalho():
+    assert periodo_do_cabecalho(_TEXTO) == ("2026-09-01", "2026-09-30")
+    assert periodo_do_cabecalho(_JULHO) == ("2026-07-01", "2026-07-31")
+    assert periodo_do_cabecalho("Extrato de: Ag: 263 | CC: 0123456-7") is None
+    # "entre" solto numa descrição não é o período
+    assert periodo_do_cabecalho("TRANSF ENTRE CONTAS 01/09/2026 e 30/09/2026") is None
+
+
+_CAB = "Extrato de: Ag: 263 | CC: 0123456-7 | Entre 01/09/2026 e 30/09/2026"
+
+
+def _t(dia: str, centavos: int, direcao: str = "saida") -> NormalizedTransaction:
+    return NormalizedTransaction(date=dia, description="X", amount_cents=centavos, direction=direcao)
+
+
+def _r(*ts: NormalizedTransaction, ini: str | None = None, fim: str | None = None) -> ParseResult:
+    return ParseResult(format="pdf", declared_start=ini, declared_end=fim, transactions=list(ts))
+
+
+def test_da_secao_so_entra_o_que_cai_no_periodo():
+    lido = _r(_t("2026-09-29", 100))
+    completo = _r(_t("2026-09-29", 100), _t("2026-09-30", 200), _t("2026-10-01", 300), _t("2026-10-02", 400))
+    assert _resumo(com_ultimos_do_periodo(_CAB, lido, completo)) == [
+        ("2026-09-29", "saida", 100),
+        ("2026-09-30", "saida", 200),
+    ]
+    # sem o "Entre" no cabeçalho, vale o período que o leitor achou ("Período: ...")
+    sem_entre = _r(_t("2026-09-29", 100), ini="2026-09-01", fim="2026-09-30")
+    assert len(com_ultimos_do_periodo("", sem_entre, completo).transactions) == 2
+
+
+def test_sem_periodo_impresso_fica_so_o_cortado():
+    lido = _r(_t("2026-09-29", 100))
+    completo = _r(_t("2026-09-29", 100), _t("2026-09-30", 200))
+    assert com_ultimos_do_periodo("Extrato de: Ag: 263 | CC: 0123456-7", lido, completo) is lido
+
+
+def test_documento_inteiro_lido_diferente_avisa_em_vez_de_adivinhar():
+    lido = _r(_t("2026-09-29", 100))
+    # o inteiro leu o começo de outro jeito: não dá pra saber quais são da seção
+    completo = _r(_t("2026-09-29", 999), _t("2026-09-30", 200))
+    r = com_ultimos_do_periodo(_CAB, lido, completo)
+    assert _resumo(r) == _resumo(lido)
+    assert any("Últimos" in w for w in r.warnings)
+    # e sem nada do período depois do último lido, nem aviso
+    so_depois = _r(_t("2026-09-29", 999), _t("2026-10-01", 200))
+    assert com_ultimos_do_periodo(_CAB, lido, so_depois) is lido
