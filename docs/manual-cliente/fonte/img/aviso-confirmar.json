@@ -1,0 +1,13 @@
+{
+  "nome": "aviso-confirmar",
+  "largura": 586,
+  "altura": 230,
+  "caixas": {
+    "aviso": {
+      "x": 14,
+      "y": 14.5,
+      "w": 558,
+      "h": 201
+    }
+  }
+}

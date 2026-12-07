@@ -1,0 +1,1156 @@
+/* Manual do cliente — Facility Contábil. Página A4 deitada (297 × 210 mm).
+   Cores da marca (verde-petróleo) + um laranja só para as setas e números. */
+@page {
+  size: 297mm 210mm;
+  margin: 0;
+}
+:root {
+  --b900: #08353a;
+  --b800: #0c464c;
+  --b700: #0f5e66;
+  --b600: #13707a;
+  --b500: #1c8590;
+  --b400: #4fb8bf;
+  --b300: #7fd1d6;
+  --b200: #d9e3e4;
+  --b100: #dcedee;
+  --b50: #e6f3f3;
+  --creme: #eef4f3;
+  --tinta: #17282b;
+  --c700: #2f4245;
+  --c600: #485a5d;
+  --c500: #5e7073;
+  --c400: #8a9a9c;
+  --c300: #cfdadb;
+  --seta: #e04e14;
+  --seta-escura: #c2410c;
+}
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+html {
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+body {
+  font-family: 'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif;
+  font-size: 9.4pt;
+  line-height: 1.42;
+  color: var(--tinta);
+  background: #fff;
+}
+b,
+strong {
+  font-weight: 700;
+}
+a {
+  color: inherit;
+  text-decoration: none;
+}
+kbd {
+  display: inline-block;
+  font: 600 7.4pt/1.5 'JetBrains Mono', Consolas, monospace;
+  padding: 0 1.2mm;
+  border: 0.25mm solid var(--c300);
+  border-bottom-width: 0.5mm;
+  border-radius: 1mm;
+  background: #fff;
+  color: var(--c700);
+  white-space: nowrap;
+}
+.ico {
+  width: 4mm;
+  height: 4mm;
+  flex: none;
+}
+
+/* ------------------------------------------------------------------ página */
+.pagina {
+  position: relative;
+  width: 297mm;
+  height: 210mm;
+  overflow: hidden;
+  break-after: page;
+  page-break-after: always;
+  display: grid;
+  grid-template-rows: 6.4mm auto minmax(0, 1fr) 4.6mm;
+  row-gap: 3.4mm;
+  padding: 7.6mm 11mm 5.6mm;
+  background: #fff;
+}
+.pagina:last-child {
+  break-after: auto;
+  page-break-after: auto;
+}
+.topo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6mm;
+}
+.marca {
+  display: flex;
+  align-items: center;
+  gap: 2.2mm;
+  font-size: 8pt;
+  font-weight: 700;
+  color: var(--c700);
+}
+.marca em {
+  font-style: normal;
+  font-weight: 500;
+  color: var(--c400);
+}
+.fc {
+  display: grid;
+  place-items: center;
+  width: 5.6mm;
+  height: 5.6mm;
+  border-radius: 1.5mm;
+  background: linear-gradient(135deg, var(--b300), var(--b400) 45%, var(--b600));
+  font: 800 6.2pt/1 Sora, sans-serif;
+  color: var(--b900);
+}
+.caminho {
+  display: flex;
+  align-items: center;
+  gap: 1.4mm;
+  font-size: 7.6pt;
+  color: var(--c500);
+}
+.caminho span {
+  margin-right: 0.6mm;
+}
+.caminho b {
+  padding: 0.75mm 2.2mm;
+  border-radius: 1.5mm;
+  background: var(--b800);
+  color: #fff;
+  font-weight: 600;
+}
+.caminho b:last-child {
+  background: var(--b600);
+}
+.caminho .ico {
+  width: 2.8mm;
+  height: 2.8mm;
+  color: var(--c400);
+}
+.trilha {
+  display: flex;
+  align-items: center;
+  gap: 1.6mm;
+  font-size: 7.4pt;
+  font-weight: 600;
+  color: var(--c400);
+}
+.trilha > i {
+  width: 5mm;
+  height: 0.25mm;
+  background: var(--c300);
+}
+.trilha .et {
+  display: flex;
+  align-items: center;
+  gap: 1.3mm;
+  white-space: nowrap;
+}
+.trilha .et b {
+  display: grid;
+  place-items: center;
+  width: 4.4mm;
+  height: 4.4mm;
+  border-radius: 50%;
+  border: 0.25mm solid var(--c300);
+  font: 700 6.6pt/1 Sora, sans-serif;
+  color: var(--c400);
+  background: #fff;
+}
+.trilha .et.feita {
+  color: var(--b700);
+}
+.trilha .et.feita b {
+  background: var(--b600);
+  border-color: var(--b600);
+  color: #fff;
+}
+.trilha .et.feita .ico {
+  width: 2.6mm;
+  height: 2.6mm;
+  stroke-width: 2.6;
+}
+.trilha .et.agora {
+  color: var(--tinta);
+  font-weight: 800;
+}
+.trilha .et.agora b {
+  border: 0.55mm solid var(--seta);
+  color: var(--seta-escura);
+}
+
+.titulo {
+  max-width: 215mm;
+}
+.olho {
+  display: flex;
+  align-items: center;
+  gap: 1.6mm;
+  font: 600 7pt/1.2 'JetBrains Mono', Consolas, monospace;
+  letter-spacing: 0.17em;
+  text-transform: uppercase;
+  color: var(--b600);
+}
+.olho::before {
+  content: '';
+  width: 1.5mm;
+  height: 1.5mm;
+  border-radius: 50%;
+  background: var(--b400);
+}
+h1 {
+  margin-top: 1.5mm;
+  font: 600 20.5pt/1.16 Sora, 'Plus Jakarta Sans', sans-serif;
+  letter-spacing: -0.012em;
+  color: var(--tinta);
+}
+h1 b {
+  font-weight: 600;
+  color: var(--b600);
+}
+.sub {
+  margin-top: 1.5mm;
+  font-size: 10.2pt;
+  line-height: 1.4;
+  color: var(--c500);
+}
+.sub b {
+  color: var(--c700);
+}
+
+.corpo {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 7mm;
+  align-items: start;
+  min-height: 0;
+}
+.figs {
+  display: flex;
+  flex-direction: column;
+  gap: 5mm;
+}
+.lado {
+  display: flex;
+  flex-direction: column;
+  gap: 3mm;
+  min-width: 0;
+}
+.rodape {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-top: 0.2mm solid var(--b200);
+  padding-top: 1.6mm;
+  font-size: 6.8pt;
+  color: var(--c400);
+}
+.rodape .pg b {
+  color: var(--c700);
+  font-size: 7.6pt;
+}
+
+/* ------------------------------------------------------------------ figura */
+.fig {
+  position: relative;
+  flex: none;
+  border-radius: 2.2mm;
+  background: #fff;
+  box-shadow:
+    0 0 0 0.22mm #c3d1d2,
+    0 1.8mm 5mm -1.8mm rgb(8 53 58 / 0.3);
+}
+.fig .barra {
+  display: flex;
+  align-items: center;
+  gap: 1.1mm;
+  height: 6.2mm;
+  padding: 0 2.6mm;
+  border-radius: 2.2mm 2.2mm 0 0;
+  border-bottom: 0.2mm solid var(--c300);
+  background: #e8eeee;
+}
+.fig .barra > i {
+  width: 1.7mm;
+  height: 1.7mm;
+  border-radius: 50%;
+  background: #b7c6c7;
+}
+.fig .barra .url {
+  display: flex;
+  align-items: center;
+  gap: 1.2mm;
+  margin-left: 3mm;
+  width: 46%;
+  height: 4mm;
+  padding: 0 2.4mm;
+  border-radius: 2mm;
+  background: #fff;
+  font-size: 6.4pt;
+  font-weight: 500;
+  color: var(--c600);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.fig .barra .url .ico {
+  width: 2.3mm;
+  height: 2.3mm;
+  color: var(--b500);
+}
+.fig .area {
+  position: relative;
+}
+.fig .tela {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 2.2mm;
+}
+.fig.janela .tela {
+  border-radius: 0 0 2.2mm 2.2mm;
+}
+.fig .tela img {
+  position: absolute;
+  display: block;
+  max-width: none;
+}
+.fig .anot {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.realce {
+  fill: rgb(224 78 20 / 0.07);
+  stroke: var(--seta);
+  stroke-width: 0.62;
+}
+.realce.oco {
+  fill: none;
+}
+.halo {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 1.5;
+  opacity: 0.92;
+}
+.seta {
+  fill: none;
+  stroke: var(--seta);
+  stroke-width: 0.85;
+  stroke-linecap: round;
+}
+.ponta {
+  fill: var(--seta);
+}
+.halo-seta {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 1.95;
+  stroke-linecap: round;
+  opacity: 0.94;
+}
+.halo-ponta {
+  fill: #fff;
+  stroke: #fff;
+  stroke-width: 1.1;
+  stroke-linejoin: round;
+  opacity: 0.94;
+}
+.pil {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  gap: 1.3mm;
+  height: 5.8mm;
+  padding: 0 2.5mm 0 0.7mm;
+  border-radius: 2.9mm;
+  background: var(--seta);
+  color: #fff;
+  white-space: nowrap;
+  box-shadow:
+    0 0 0 0.45mm #fff,
+    0 0.9mm 2.4mm rgb(0 0 0 / 0.3);
+}
+.pil i {
+  font: 700 8.2pt/1 'Plus Jakarta Sans', sans-serif;
+  font-style: normal;
+}
+.pil b {
+  display: grid;
+  place-items: center;
+  width: 4.4mm;
+  height: 4.4mm;
+  border-radius: 50%;
+  background: #fff;
+  color: var(--seta-escura);
+  font: 800 8.2pt/1 Sora, sans-serif;
+}
+.pil.inv {
+  flex-direction: row-reverse;
+  padding: 0 0.7mm 0 2.5mm;
+}
+.pil.so {
+  width: 5.8mm;
+  padding: 0;
+  justify-content: center;
+}
+.pil.so b {
+  background: transparent;
+  color: #fff;
+  font-size: 9pt;
+}
+.legenda {
+  margin-top: 1.6mm;
+  font-size: 8pt;
+  color: var(--c500);
+}
+.rotulo {
+  margin-bottom: 1.8mm;
+  font: 600 6.8pt/1.2 'JetBrains Mono', Consolas, monospace;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--c500);
+}
+
+/* ------------------------------------------------------------------ passos */
+.passos {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3mm;
+}
+.passos li {
+  display: grid;
+  grid-template-columns: 6mm minmax(0, 1fr);
+  column-gap: 2.6mm;
+  align-items: start;
+}
+.passos .n {
+  display: grid;
+  place-items: center;
+  width: 6mm;
+  height: 6mm;
+  border-radius: 50%;
+  background: var(--seta);
+  color: #fff;
+  font: 800 9pt/1 Sora, sans-serif;
+}
+.passos .n.vazio {
+  background: #fff;
+  color: var(--seta-escura);
+  box-shadow: inset 0 0 0 0.5mm var(--seta);
+}
+.passos h3 {
+  margin-top: 0.45mm;
+  font: 700 10.8pt/1.25 'Plus Jakarta Sans', sans-serif;
+  color: var(--tinta);
+}
+.passos p {
+  margin-top: 0.7mm;
+  font-size: 9.5pt;
+  line-height: 1.42;
+  color: var(--c600);
+}
+.passos p b {
+  color: var(--c700);
+}
+.passos.compacto {
+  gap: 2.3mm;
+}
+.passos.compacto h3 {
+  font-size: 10.3pt;
+}
+.passos.compacto p {
+  font-size: 9pt;
+  line-height: 1.38;
+}
+
+.cx {
+  display: flex;
+  gap: 2.2mm;
+  align-items: flex-start;
+  padding: 2.5mm 3mm;
+  border-radius: 2.4mm;
+  border: 0.25mm solid #bfdfe1;
+  background: var(--b50);
+  color: var(--b800);
+  font-size: 8.7pt;
+  line-height: 1.4;
+}
+.cx .ico {
+  margin-top: 0.3mm;
+  width: 4.2mm;
+  height: 4.2mm;
+  color: var(--b600);
+}
+.cx.alerta {
+  border-color: #efd590;
+  background: #fff7e1;
+  color: #5f4300;
+}
+.cx.alerta .ico {
+  color: #c98a00;
+}
+.cx.nota {
+  border-color: var(--b200);
+  background: #f4f7f7;
+  color: var(--c600);
+}
+.cx.nota .ico {
+  color: var(--c500);
+}
+.cx.nota b {
+  color: var(--c700);
+}
+
+.endereco {
+  padding: 2.6mm 3.2mm 3mm;
+  border-radius: 2.4mm;
+  background: linear-gradient(135deg, var(--b800), var(--b900));
+  color: #fff;
+}
+.endereco small {
+  display: block;
+  font: 600 6.6pt/1.2 'JetBrains Mono', Consolas, monospace;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--b300);
+}
+.endereco strong {
+  display: block;
+  margin-top: 1.3mm;
+  font: 600 7.9pt/1.25 Sora, sans-serif;
+  white-space: nowrap;
+}
+.endereco span {
+  display: block;
+  margin-top: 1mm;
+  font-size: 7.8pt;
+  color: rgb(255 255 255 / 0.72);
+}
+
+/* -------------------------------------------------------------------- capa */
+.pagina.capa {
+  display: block;
+  padding: 0;
+  background: var(--creme);
+}
+.capa-esq {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 124mm;
+  padding: 14mm 13mm 11mm 15mm;
+  display: flex;
+  flex-direction: column;
+  color: #fff;
+  background:
+    radial-gradient(90mm 70mm at 10% 22%, rgb(79 184 191 / 0.28), transparent 70%),
+    radial-gradient(70mm 60mm at 100% 100%, rgb(28 133 144 / 0.3), transparent 70%),
+    linear-gradient(160deg, var(--b800), var(--b900) 70%);
+  z-index: 2;
+}
+.capa-esq::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(rgb(255 255 255 / 0.045) 0.25mm, transparent 0.25mm),
+    linear-gradient(90deg, rgb(255 255 255 / 0.045) 0.25mm, transparent 0.25mm);
+  background-size: 7mm 7mm;
+  -webkit-mask-image: linear-gradient(to bottom, #000, transparent 75%);
+  mask-image: linear-gradient(to bottom, #000, transparent 75%);
+}
+.capa-esq > * {
+  position: relative;
+}
+.marca-g {
+  display: flex;
+  align-items: center;
+  gap: 3.4mm;
+}
+.marca-g .fc {
+  width: 12mm;
+  height: 12mm;
+  border-radius: 3.4mm;
+  font-size: 12pt;
+  box-shadow:
+    0 0 0 0.3mm rgb(255 255 255 / 0.3),
+    0 3mm 8mm -2mm rgb(28 133 144 / 0.8);
+}
+.marca-g b {
+  display: block;
+  font: 600 14pt/1.15 Sora, sans-serif;
+}
+.marca-g small {
+  display: block;
+  margin-top: 0.8mm;
+  font: 500 6.6pt/1 'JetBrains Mono', Consolas, monospace;
+  letter-spacing: 0.2em;
+  color: rgb(127 209 214 / 0.85);
+}
+.capa-txt {
+  margin-top: auto;
+  margin-bottom: auto;
+  padding-top: 6mm;
+}
+.capa .olho {
+  color: var(--b300);
+  font-size: 8pt;
+}
+.capa .olho::before {
+  background: var(--b300);
+}
+.capa h1 {
+  margin-top: 4mm;
+  font-size: 39pt;
+  line-height: 1.04;
+  letter-spacing: -0.02em;
+  color: #fff;
+}
+.capa h1 span {
+  color: var(--b300);
+}
+.capa-sub {
+  margin-top: 6mm;
+  max-width: 88mm;
+  font-size: 12.4pt;
+  line-height: 1.45;
+  color: rgb(255 255 255 / 0.78);
+}
+.capa-etapas {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2mm;
+  margin-top: 9mm;
+}
+.capa-etapas li {
+  display: flex;
+  align-items: center;
+  gap: 1.6mm;
+  padding: 1.5mm 3.2mm 1.5mm 1.5mm;
+  border-radius: 5mm;
+  border: 0.25mm solid rgb(255 255 255 / 0.16);
+  background: rgb(255 255 255 / 0.07);
+  font-size: 8.8pt;
+  font-weight: 600;
+}
+.capa-etapas b {
+  display: grid;
+  place-items: center;
+  width: 5mm;
+  height: 5mm;
+  border-radius: 50%;
+  background: var(--b300);
+  color: var(--b900);
+  font: 800 7.6pt/1 Sora, sans-serif;
+}
+.capa-rod {
+  font: 500 7pt/1.4 'JetBrains Mono', Consolas, monospace;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: rgb(255 255 255 / 0.45);
+}
+.capa-dir {
+  position: absolute;
+  inset: 0 0 0 124mm;
+  overflow: hidden;
+  background:
+    radial-gradient(120mm 90mm at 85% 8%, rgb(127 209 214 / 0.38), transparent 70%),
+    linear-gradient(var(--creme), #e3eeee);
+}
+.capa-dir::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(rgb(12 70 76 / 0.05) 0.25mm, transparent 0.25mm),
+    linear-gradient(90deg, rgb(12 70 76 / 0.05) 0.25mm, transparent 0.25mm);
+  background-size: 7mm 7mm;
+  -webkit-mask-image: radial-gradient(ellipse at 70% 20%, #000, transparent 75%);
+  mask-image: radial-gradient(ellipse at 70% 20%, #000, transparent 75%);
+}
+.capa-dir .fig {
+  position: absolute;
+  box-shadow:
+    0 0 0 0.25mm #b9c9ca,
+    0 10mm 26mm -8mm rgb(8 53 58 / 0.45);
+}
+.capa-dir .f1 {
+  left: 13mm;
+  top: 26mm;
+}
+.capa-dir .f2 {
+  left: 78mm;
+  top: 118mm;
+}
+.capa-dir .f2 .tela {
+  border-radius: 3mm;
+}
+.capa-dir .f2 {
+  border-radius: 3mm;
+}
+
+/* ------------------------------------------------------------------ resumo */
+.corpo.um {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6mm;
+}
+.fluxo {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 1.5mm;
+  align-items: stretch;
+}
+.fluxo .vai {
+  align-self: center;
+  color: var(--seta);
+}
+.fluxo .vai .ico {
+  display: block;
+  width: 4.4mm;
+  height: 4.4mm;
+  stroke-width: 2.6;
+}
+.etapa {
+  position: relative;
+  padding: 5mm 5mm 5.4mm;
+  border-radius: 3.4mm;
+  border: 0.25mm solid var(--b200);
+  background: linear-gradient(180deg, #fff, #f6fafa);
+  box-shadow: 0 2mm 6mm -3mm rgb(8 53 58 / 0.25);
+}
+.etapa .cab {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.etapa .num {
+  display: grid;
+  place-items: center;
+  width: 8mm;
+  height: 8mm;
+  border-radius: 50%;
+  background: var(--seta);
+  color: #fff;
+  font: 800 12pt/1 Sora, sans-serif;
+}
+.etapa .bola {
+  display: grid;
+  place-items: center;
+  width: 11mm;
+  height: 11mm;
+  border-radius: 3mm;
+  background: linear-gradient(135deg, var(--b600), var(--b800));
+  color: var(--b300);
+}
+.etapa .bola .ico {
+  width: 6mm;
+  height: 6mm;
+}
+.etapa h3 {
+  margin-top: 3.6mm;
+  font: 600 13.6pt/1.2 Sora, sans-serif;
+}
+.etapa p {
+  margin-top: 1.5mm;
+  font-size: 9.8pt;
+  color: var(--c600);
+}
+.etapa .quem {
+  display: inline-block;
+  margin-top: 2.6mm;
+  padding: 0.6mm 2.2mm;
+  border-radius: 1.5mm;
+  background: var(--b50);
+  color: var(--b700);
+  font-size: 7.4pt;
+  font-weight: 700;
+}
+.etapa.escritorio {
+  background: linear-gradient(180deg, #f3f6f6, #eef2f2);
+}
+.etapa.escritorio .num {
+  background: var(--c400);
+}
+.etapa.escritorio .bola {
+  background: #dde6e7;
+  color: var(--c500);
+}
+.etapa.escritorio .quem {
+  background: #e2e9ea;
+  color: var(--c600);
+}
+.trio {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 7mm;
+  align-items: stretch;
+}
+.bloco {
+  padding: 4.6mm 5mm 5mm;
+  border-radius: 3.4mm;
+  border: 0.25mm solid var(--b200);
+  background: #fff;
+}
+.bloco h4 {
+  display: flex;
+  align-items: center;
+  gap: 1.8mm;
+  font: 600 10.6pt/1.2 Sora, sans-serif;
+  color: var(--tinta);
+}
+.bloco h4 .ico {
+  color: var(--b600);
+  width: 4.6mm;
+  height: 4.6mm;
+}
+.bloco ul {
+  list-style: none;
+  margin-top: 2.6mm;
+  display: flex;
+  flex-direction: column;
+  gap: 1.7mm;
+}
+.bloco li {
+  display: flex;
+  gap: 2mm;
+  align-items: flex-start;
+  font-size: 9.5pt;
+  color: var(--c600);
+}
+.bloco li .ico {
+  margin-top: 0.4mm;
+  width: 3.6mm;
+  height: 3.6mm;
+  color: var(--b500);
+}
+.bloco li b {
+  color: var(--c700);
+}
+.bloco li .pgn {
+  margin-left: auto;
+  padding-left: 2mm;
+  font: 600 7.6pt/1.6 'JetBrains Mono', Consolas, monospace;
+  color: var(--b600);
+  white-space: nowrap;
+}
+.bloco.escuro {
+  border: 0;
+  background: linear-gradient(135deg, var(--b800), var(--b900));
+  color: #fff;
+}
+.bloco.escuro h4 {
+  color: #fff;
+}
+.bloco.escuro h4 .ico {
+  color: var(--b300);
+}
+.bloco.escuro .site {
+  display: block;
+  margin-top: 2.8mm;
+  padding: 1.6mm 2.6mm;
+  border-radius: 1.8mm;
+  background: rgb(255 255 255 / 0.1);
+  box-shadow: inset 0 0 0 0.25mm rgb(255 255 255 / 0.16);
+  font: 600 9.2pt/1.3 Sora, sans-serif;
+  white-space: nowrap;
+}
+.bloco.escuro p {
+  margin-top: 2.4mm;
+  font-size: 8.8pt;
+  color: rgb(255 255 255 / 0.75);
+}
+.indice ol {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 2.4mm 3mm;
+}
+.indice li a {
+  display: flex;
+  align-items: center;
+  gap: 2.4mm;
+  padding: 1.7mm 2.6mm 1.7mm 1.7mm;
+  border-radius: 2.2mm;
+  border: 0.25mm solid var(--b200);
+  background: #f6fafa;
+  font-size: 9pt;
+  font-weight: 600;
+  color: var(--c700);
+}
+.indice li b {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 7mm;
+  height: 7mm;
+  border-radius: 1.8mm;
+  background: var(--b700);
+  color: #fff;
+  font: 700 8.6pt/1 Sora, sans-serif;
+}
+
+/* ----------------------------------------------------- páginas com 2 figuras */
+.par {
+  display: flex;
+  align-items: flex-start;
+  gap: 9mm;
+}
+.par .meio {
+  align-self: center;
+  color: var(--seta);
+}
+.par .meio .ico {
+  width: 7mm;
+  height: 7mm;
+  stroke-width: 2.4;
+}
+.aolado {
+  display: flex;
+  gap: 7mm;
+  align-items: flex-start;
+}
+.aolado.inv {
+  justify-content: space-between;
+  margin-top: 4mm;
+}
+.aolado.inv .txt {
+  max-width: 78mm;
+  padding-top: 0;
+}
+.aolado .txt {
+  display: flex;
+  flex-direction: column;
+  gap: 2.6mm;
+  min-width: 0;
+  padding-top: 1mm;
+}
+.lado .mini {
+  margin-top: 1.4mm;
+}
+.mini h4 {
+  font: 700 9.4pt/1.3 'Plus Jakarta Sans', sans-serif;
+  color: var(--tinta);
+}
+.mini p {
+  margin-top: 0.6mm;
+  font-size: 8.7pt;
+  color: var(--c600);
+}
+.explica {
+  width: 200mm;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 3.4mm;
+  align-items: center;
+  padding: 3.4mm 4.4mm;
+  border-radius: 3mm;
+  border: 0.25mm solid var(--b200);
+  background: #f6fafa;
+}
+.explica .bola {
+  display: grid;
+  place-items: center;
+  width: 10mm;
+  height: 10mm;
+  border-radius: 2.8mm;
+  background: linear-gradient(135deg, var(--b600), var(--b800));
+  color: var(--b300);
+}
+.explica .bola .ico {
+  width: 5.4mm;
+  height: 5.4mm;
+}
+.explica h4 {
+  font: 600 10.4pt/1.25 Sora, sans-serif;
+}
+.explica p {
+  margin-top: 0.8mm;
+  font-size: 9pt;
+  color: var(--c600);
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.2mm;
+  margin-top: 1.6mm;
+}
+.chips em {
+  min-width: 13mm;
+}
+.chips span {
+  padding: 0.5mm 2mm;
+  border-radius: 1.3mm;
+  background: #fff;
+  border: 0.22mm solid var(--b200);
+  font-size: 7.2pt;
+  font-weight: 600;
+  color: var(--c600);
+}
+.chips em {
+  font-style: normal;
+  font-size: 7.4pt;
+  font-weight: 700;
+  color: var(--c500);
+  margin-right: 0.6mm;
+  align-self: center;
+}
+
+/* ------------------------------------------------------------------ avisos */
+.grade-avisos {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5mm 7mm;
+  align-items: stretch;
+}
+.aviso {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2.6mm;
+  padding: 3.4mm 3.8mm;
+  border-radius: 3.2mm;
+  border: 0.25mm solid var(--b200);
+  background: #fafcfc;
+}
+.aviso .fig {
+  box-shadow: 0 0 0 0.2mm #d5dfe0;
+}
+.aviso h4 {
+  display: flex;
+  align-items: center;
+  gap: 2mm;
+  font: 600 11pt/1.25 Sora, sans-serif;
+}
+.aviso h4 b {
+  display: grid;
+  place-items: center;
+  width: 5.6mm;
+  height: 5.6mm;
+  border-radius: 50%;
+  background: var(--seta);
+  color: #fff;
+  font: 800 8.6pt/1 Sora, sans-serif;
+}
+.aviso dl {
+  align-self: stretch;
+  display: grid;
+  grid-template-columns: 1fr 1.5fr;
+  gap: 5mm;
+}
+.aviso dt {
+  font: 600 6.4pt/1.2 'JetBrains Mono', Consolas, monospace;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--b600);
+}
+.aviso dd {
+  margin-top: 0.5mm;
+  font-size: 8.8pt;
+  line-height: 1.4;
+  color: var(--c600);
+}
+.aviso dd b {
+  color: var(--c700);
+}
+
+/* ----------------------------------------------------------------- dúvidas */
+.corpo.duvidas {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.faq {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4.2mm;
+  align-content: start;
+}
+.q {
+  padding: 4mm 4.2mm 4.4mm;
+  border-radius: 2.8mm;
+  border: 0.25mm solid var(--b200);
+  background: #fafcfc;
+}
+.q h4 {
+  display: flex;
+  gap: 1.8mm;
+  align-items: flex-start;
+  font: 700 10.6pt/1.3 'Plus Jakarta Sans', sans-serif;
+  color: var(--tinta);
+}
+.q h4 .ico {
+  margin-top: 0.2mm;
+  width: 4mm;
+  height: 4mm;
+  color: var(--b600);
+}
+.q p {
+  margin-top: 1.6mm;
+  font-size: 9.4pt;
+  line-height: 1.42;
+  color: var(--c600);
+}
+.q p b {
+  color: var(--c700);
+}
+.ajuda-final {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 4mm;
+  padding: 3.4mm 4.6mm;
+  border-radius: 3mm;
+  background: linear-gradient(135deg, var(--b800), var(--b900));
+  color: #fff;
+}
+.ajuda-final .ico {
+  width: 7mm;
+  height: 7mm;
+  color: var(--b300);
+}
+.ajuda-final strong {
+  display: block;
+  font: 600 11.6pt/1.3 Sora, sans-serif;
+}
+.ajuda-final span {
+  font-size: 8.8pt;
+  color: rgb(255 255 255 / 0.75);
+}
+.celular {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2.4mm;
+}
+.celular .fig {
+  border-radius: 4mm;
+  box-shadow:
+    0 0 0 1mm #17282b,
+    0 0 0 1.25mm #5e7073,
+    0 4mm 9mm -3mm rgb(8 53 58 / 0.5);
+}
+.celular .fig .tela {
+  border-radius: 3.6mm;
+}
+.celular p {
+  max-width: 54mm;
+  text-align: center;
+  font-size: 8.4pt;
+  color: var(--c600);
+}

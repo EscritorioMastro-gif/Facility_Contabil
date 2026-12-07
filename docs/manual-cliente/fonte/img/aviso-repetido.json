@@ -1,0 +1,13 @@
+{
+  "nome": "aviso-repetido",
+  "largura": 586,
+  "altura": 169,
+  "caixas": {
+    "aviso": {
+      "x": 14,
+      "y": 14.5,
+      "w": 558,
+      "h": 139.8
+    }
+  }
+}

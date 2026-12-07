@@ -1,0 +1,13 @@
+{
+  "nome": "aviso-retiradas",
+  "largura": 652,
+  "altura": 230,
+  "caixas": {
+    "aviso": {
+      "x": 14,
+      "y": 14.3,
+      "w": 624,
+      "h": 201.6
+    }
+  }
+}
