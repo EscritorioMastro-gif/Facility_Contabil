@@ -19,7 +19,6 @@ type Icone = ComponentType<SVGProps<SVGSVGElement>>;
 const ICONE_MODULO: Record<string, Icone> = {
   cadastros: IconCadastros,
   importacao: IconImportacao,
-  personalizadas: IconPlanilha,
   classificacao: IconClassificacao,
   marketplaces: IconSacola,
 };

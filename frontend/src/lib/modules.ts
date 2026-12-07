@@ -70,22 +70,6 @@ export const MODULES: ModuleDef[] = [
     soEscritorio: true,
   },
   {
-    // só do escritório (pedido de 2026-11-30): nunca liberado pro login de cliente
-    id: 'personalizadas',
-    label: 'Importações Personalizadas',
-    description:
-      'Importa uma planilha e deixa você decidir a conta de débito e a de crédito de cada lançamento, pelas descrições da própria planilha. A conta bancária não entra aqui.',
-    resumo: 'Planilha com débito e crédito escolhidos por você, com memória de contas.',
-    home: '/personalizadas',
-    match: (p) => p.startsWith('/personalizadas'),
-    nav: [
-      { to: '/personalizadas', label: 'Nova importação', icone: 'excel', descricao: 'Planilha com as contas de débito e crédito por descrição' },
-      { to: '/personalizadas/historico', label: 'Histórico', icone: 'historico', descricao: 'Planilhas importadas e arquivos gerados' },
-      { to: '/personalizadas/memoria', label: 'Memória', icone: 'memoria', descricao: 'Descrição da planilha → conta de débito ou crédito' },
-    ],
-    soEscritorio: true,
-  },
-  {
     id: 'classificacao',
     label: 'Classificação',
     description: 'Importa o extrato e classifica cada lançamento por categoria (água, luz, recebimentos...) antes de virar contabilidade.',
@@ -142,9 +126,6 @@ export function itemAtPath(pathname: string): { mod: ModuleDef; item?: NavItem; 
   if (!mod) return undefined;
   if (pathname.startsWith('/revisao/')) {
     return { mod, item: mod.nav.find((n) => n.to === '/historico'), detalhe: 'Revisão' };
-  }
-  if (pathname.startsWith('/personalizadas/revisao/')) {
-    return { mod, item: mod.nav.find((n) => n.to === '/personalizadas/historico'), detalhe: 'Contas de débito e crédito' };
   }
   if (pathname.startsWith('/classificacao/revisao/')) {
     return { mod, item: mod.nav.find((n) => n.to === '/classificacao/historico'), detalhe: 'Classificar lançamentos' };

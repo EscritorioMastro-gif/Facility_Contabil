@@ -1,5 +1,6 @@
 import { config } from '../config.js';
 import { badGateway, unprocessable } from '../lib/httpError.js';
+import type { ExcelMapeamento } from './schema.js';
 
 export type ParsedTransaction = {
   date: string;
@@ -142,23 +143,8 @@ export async function lerPlanilha(file: Arquivo, aba?: number): Promise<Planilha
   return postParser<Planilha>('/excel/planilha', form, 'planilha');
 }
 
-/**
- * Colunas escolhidas na planilha (índice 0 = coluna A). `debito`/`credito`: só
- * o módulo Importações Personalizadas manda — o leitor devolve o texto dessas
- * colunas no `raw` de cada lançamento (`raw.debito`, `raw.credito`).
- */
-export type MapeamentoPlanilha = {
-  aba: number;
-  data: number;
-  valor: number;
-  historico: number[];
-  excluir?: number[];
-  debito?: number;
-  credito?: number;
-};
-
-/** Planilha com as colunas escolhidas na mão: os lançamentos pelas colunas escolhidas. */
-export async function callParserExcel(file: Arquivo, mapeamento: MapeamentoPlanilha): Promise<ParseResult> {
+/** Nova importação Excel, etapa 2: os lançamentos pelas colunas escolhidas. */
+export async function callParserExcel(file: Arquivo, mapeamento: ExcelMapeamento): Promise<ParseResult> {
   const form = formComArquivo(file);
   form.append('mapeamento', JSON.stringify(mapeamento));
   return postParser<ParseResult>('/parse/excel', form, 'planilha');

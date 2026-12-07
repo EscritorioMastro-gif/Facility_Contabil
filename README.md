@@ -4,7 +4,7 @@ Web app para transformar **extrato bancário** (PDF/OFX/CSV/XLS/XLSX) — ou a *
 de controle do próprio cliente** (Excel) — em **arquivo de
 importação de lançamentos contábeis em lote** no **Leiaute Domínio Sistemas**.
 
-Depois do login cai num **hub** com os módulos:
+Depois do login cai num **hub** com três módulos:
 
 - **Cadastros** — clientes: código no Domínio, conta contábil do banco, códigos
   de histórico padrão e o **saldo inicial da conta bancária** — digitado uma vez
@@ -12,11 +12,6 @@ Depois do login cai num **hub** com os módulos:
   [Saldo do cliente](#saldo-do-cliente)).
 - **Importação** — o fluxo contábil de ponta a ponta a partir do extrato bancário
   (abaixo).
-- **Importações Personalizadas** — só planilha, sem conta de banco: o escritório
-  decide a conta de **débito** e a de **crédito** de cada lançamento, pelas
-  descrições da própria planilha, com memória de contas (ver
-  [Importações Personalizadas](#fluxo--importações-personalizadas)). Só o
-  escritório usa.
 - **Classificação** — categoriza os lançamentos do extrato por tipo de despesa/
   receita (água, energia, recebimento de clientes…) **antes** de virar
   contabilidade, a partir da **lista geral** de classificações do escritório e
@@ -100,55 +95,6 @@ Migration `0029`. O saldo do cadastro é o ponto de partida do próximo extrato:
 Por dentro: `avancar_saldo_cliente()` (chamada pelo `POST
 /api/statements/:id/export`) e o trigger `clients_saldo_digitado` (saldo mexido
 no cadastro desliga o vínculo com o extrato).
-
-## Fluxo — Importações Personalizadas
-
-Migration `0038`, pedido de 2026-11-30. Módulo próprio, **só do escritório**
-(o login de cliente vê com cadeado e a API responde 403), entre a Importação e
-a Classificação no menu. Serve pra planilha que não é extrato de banco — por
-exemplo despesas a pagar: débito na despesa, crédito no fornecedor.
-
-- **Só planilha** (XLS/XLSX/XLSM) e **sem conta bancária**: não tem conta do
-  banco, saldo nem conferência de saldo; gerar o arquivo não mexe no saldo do
-  cliente.
-- **Nova importação** — cliente, lote e código de histórico; depois a escolha
-  das colunas: **Data**, **Valor**, **Histórico**, **Conta Débito** e **Conta
-  Crédito**. As duas últimas são as colunas com a *descrição* de cada lado (a
-  despesa, o fornecedor…), e a mesma coluna pode ser conta **e** histórico
-  ("Conta Débito + Histórico"). Basta uma coluna de descrição; lado sem coluna
-  tem a conta digitada direto nos lançamentos. O valor entra sempre positivo —
-  quem decide débito e crédito são as contas digitadas.
-- **Contas de débito e crédito** (a revisão), em quatro abas:
-  - **Contas débito** / **Contas crédito** — cada descrição da planilha aparece
-    uma vez, com quantos lançamentos tem; a conta digitada vale pra todos os
-    lançamentos dela. ("Energia Elétrica" e "ENERGIA ELETRICA" são a
-    mesma descrição.)
-  - **Todos** — linha a linha, com as duas contas, o código de histórico e o
-    inativar; é onde um lançamento específico recebe uma conta diferente.
-  - **Pendentes** — os que ainda estão sem conta de débito, de crédito ou sem
-    código de histórico.
-  O módulo **não soma valores** (sem totais em tela nenhuma): mostra só o
-  valor de cada lançamento e a contagem de lançamentos.
-- **Memória** — salvar guarda `descrição → conta`, por cliente e separada por
-  lado (débito / crédito). A planilha seguinte já vem preenchida (selo
-  "memória"). Uma conta por descrição: vale a última usada. Se na mesma
-  planilha a descrição saiu com contas diferentes, fica a mais usada com o selo
-  **conferir**. A tela **Memória** do módulo lista tudo e deixa esquecer uma
-  conta. É uma memória própria: não se mistura com a da Importação.
-- **Arquivo do Domínio** — `D conta débito / C conta crédito` em cada lançamento
-  ativo, com o histórico da planilha no complemento; o nome sai como
-  `(168) Dominio 10-2026 Personalizada.txt`.
-- **Histórico** — as planilhas importadas, pra reabrir, gerar de novo ou excluir.
-  Importar de novo um arquivo com o mesmo nome não é barrado, mas avisa.
-
-Por dentro: tabelas próprias (`personalizadas`, `personalizada_lancamentos`,
-`personalizada_memorias`, com RLS por escritório e barradas pro login de
-cliente), `backend/src/personalizadas/` e `frontend/src/features/personalizadas/`.
-Não passa por `statements`/`transactions`. O leitor de planilha ganhou as
-colunas `debito`/`credito` no mapeamento, e o gerador do arquivo
-(`dominio/exporter.ts`) tem a entrada `buildDominioPartidas`, com débito e
-crédito já decididos — a do extrato de banco passa por ela e gera o mesmo
-arquivo de antes. O arquivo da planilha não é guardado, só os lançamentos.
 
 ## Fluxo — Classificação
 

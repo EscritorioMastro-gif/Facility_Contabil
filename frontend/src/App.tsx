@@ -21,10 +21,6 @@ import { ConferenciaShopeePage } from '@/features/marketplaces/ConferenciaShopee
 import { TarifasShopeePage } from '@/features/marketplaces/TarifasShopeePage';
 import { ChamadosShopeePage } from '@/features/marketplaces/ChamadosShopeePage';
 import { CustosShopeePage } from '@/features/marketplaces/CustosShopeePage';
-import { PersonalizadaImportPage } from '@/features/personalizadas/PersonalizadaImportPage';
-import { PersonalizadaRevisaoPage } from '@/features/personalizadas/PersonalizadaRevisaoPage';
-import { PersonalizadaHistoricoPage } from '@/features/personalizadas/PersonalizadaHistoricoPage';
-import { PersonalizadaMemoriaPage } from '@/features/personalizadas/PersonalizadaMemoriaPage';
 
 /** /classificacao/shopee/custos (endereço antigo) → /marketplaces/shopee/custos */
 function RedirecionaShopee() {
@@ -53,11 +49,6 @@ export function App() {
         <Route path="/importar/excel" element={<SoEscritorio><ExcelImportPage /></SoEscritorio>} />
         <Route path="/revisao/:id" element={<SoEscritorio><RevisaoPage /></SoEscritorio>} />
         <Route path="/historico" element={<SoEscritorio><HistoricoPage /></SoEscritorio>} />
-        {/* Importações Personalizadas: planilha com débito e crédito digitados — só o escritório */}
-        <Route path="/personalizadas" element={<SoEscritorio><PersonalizadaImportPage /></SoEscritorio>} />
-        <Route path="/personalizadas/revisao/:id" element={<SoEscritorio><PersonalizadaRevisaoPage /></SoEscritorio>} />
-        <Route path="/personalizadas/historico" element={<SoEscritorio><PersonalizadaHistoricoPage /></SoEscritorio>} />
-        <Route path="/personalizadas/memoria" element={<SoEscritorio><PersonalizadaMemoriaPage /></SoEscritorio>} />
         <Route path="/classificacao/dashboard" element={<DashboardPage />} />
         <Route path="/classificacao" element={<ClassificarPage />} />
         <Route path="/classificacao/revisao/:id" element={<ClassificacaoRevisaoPage />} />

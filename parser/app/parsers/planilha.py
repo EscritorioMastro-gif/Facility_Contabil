@@ -411,21 +411,12 @@ def _lista(ns: list[int], limite: int = 15) -> str:
 
 
 def parse_planilha(content: bytes, mapa: ExcelMapeamento) -> ParseResult:
-    # Conta Débito / Conta Crédito (Importações Personalizadas): descrições que
-    # podem ser TAMBÉM histórico — só não podem ser a Data, o Valor, nem a mesma coluna
-    contas = [c for c in (mapa.debito, mapa.credito) if c is not None]
     if mapa.data == mapa.valor or mapa.data in mapa.historico or mapa.valor in mapa.historico:
         raise PlanilhaInvalidaError("cada coluna só pode ter uma função (Data, Valor ou Histórico)")
-    if mapa.data in contas or mapa.valor in contas:
-        raise PlanilhaInvalidaError("a coluna da Data e a do Valor não podem ser Conta Débito nem Conta Crédito")
-    if len(contas) == 2 and mapa.debito == mapa.credito:
-        raise PlanilhaInvalidaError("a Conta Débito e a Conta Crédito têm que ser colunas diferentes")
-    if not mapa.historico and not contas:
-        raise PlanilhaInvalidaError("escolha a coluna do histórico")
 
     formato, abas, idx, matriz, epoch1904, mesclas = _abrir(content, mapa.aba, estrita=True)
     largura = min(max((len(r) for r in matriz), default=0), MAX_COLUNAS)
-    maior = max(mapa.data, mapa.valor, *mapa.historico, *contas)
+    maior = max(mapa.data, mapa.valor, *mapa.historico)
     if maior >= largura:
         raise PlanilhaInvalidaError(f"a coluna {letra_coluna(maior)} não existe na aba \"{abas[idx].nome}\"")
     _aplicar_mesclas(matriz, mesclas)
@@ -465,20 +456,15 @@ def parse_planilha(content: bytes, mapa: ExcelMapeamento) -> ParseResult:
             continue
         partes = [c.t for c in (celula(bruta, h) for h in historico) if c and c.t]
         descricao = " - ".join(partes)
-        if not descricao and historico:
+        if not descricao:
             sem_historico.append(n)
-        raw: dict[str, object] = {"linha": n, "aba": abas[idx].nome}
-        for lado, col in (("debito", mapa.debito), ("credito", mapa.credito)):
-            if col is not None:
-                c = celula(bruta, col)
-                raw[lado] = c.t if c else ""
         txns.append(
             NormalizedTransaction(
                 date=d,
                 description=descricao,
                 amount_cents=abs(v),
                 direction="saida" if v < 0 else "entrada",
-                raw=raw,
+                raw={"linha": n, "aba": abas[idx].nome},
             )
         )
         datas.append(date.fromisoformat(d))

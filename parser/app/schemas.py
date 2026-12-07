@@ -91,12 +91,7 @@ class ExcelMapeamento(BaseModel):
     aba: int = Field(default=0, ge=0)
     data: int = Field(ge=0)
     valor: int = Field(ge=0)
-    historico: list[int] = Field(default_factory=list)
-    # Importações Personalizadas: coluna com a descrição da conta de débito e a
-    # da conta de crédito. O texto vai no `raw` do lançamento (a API acha as
-    # contas pela memória). Podem ser também colunas de histórico.
-    debito: int | None = Field(default=None, ge=0)
-    credito: int | None = Field(default=None, ge=0)
+    historico: list[int] = Field(min_length=1)
     excluir: list[int] = Field(
         default_factory=list, description="Linhas da planilha que o operador tirou da importação"
     )
