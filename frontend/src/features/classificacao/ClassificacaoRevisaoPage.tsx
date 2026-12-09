@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { BuscaHistorico, ResultadoBusca, TextoDestacado } from '@/components/BuscaHistorico';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Paginacao, usePaginacao } from '@/components/Paginacao';
 import { TabelaRolavel } from '@/components/TabelaRolavel';
@@ -9,6 +10,7 @@ import { ETAPAS_CLASSIFICACAO } from '@/lib/etapas';
 import { useToast } from '@/lib/toast';
 import { useAtalhoSalvar } from '@/lib/useAtalhoSalvar';
 import { ApiError } from '@/lib/api';
+import { criterioEmTexto, useBuscaHistorico } from '@/lib/buscaHistorico';
 import { useAuth } from '@/auth/useAuth';
 import { formatDate, formatMoney } from '@/lib/format';
 import type { Direction, Transaction } from '@/lib/types';
@@ -38,6 +40,8 @@ export function ClassificacaoRevisaoPage() {
   const [filter, setFilter] = useState<Filter>('saida');
   const [confirmSair, setConfirmSair] = useState(false);
   const [bulkDir, setBulkDir] = useState<Direction>('saida');
+  // true = a ação em massa vale só para o que a busca pelo histórico achou
+  const [bulkBusca, setBulkBusca] = useState(false);
   const [bulkClassif, setBulkClassif] = useState('');
   const [memoria, setMemoria] = useState<{ buscando: boolean; msg: string | null; rodada: number }>({
     buscando: false,
@@ -98,11 +102,18 @@ export function ClassificacaoRevisaoPage() {
     [retiradas, transactions, get],
   );
 
+  // busca pelo histórico do extrato: vale junto com a aba (Saídas + "pix" = as saídas de PIX)
+  const busca = useBuscaHistorico(transactions);
+  const combinaBusca = busca.combina;
+  const naBusca = useMemo(
+    () => transactions.filter((t) => !t.ignorado && combinaBusca(t)),
+    [transactions, combinaBusca],
+  );
+
   // Pendentes/Sugestões pelo que está SALVO (ou acabou de ser sugerido): a linha
   // não some da tela no meio da digitação — só depois de salvar.
   const shown = useMemo(() => {
-    return transactions.filter((t) => {
-      if (t.ignorado) return false;
+    return naBusca.filter((t) => {
       if (filter === 'todas') return true;
       if (filter === 'pendentes') return !t.classificacao_id;
       if (filter === 'sugestoes') return t.classificacao_origem === 'conferir' || (origemDe(t) !== null && !t.classificacao_id);
@@ -110,9 +121,32 @@ export function ClassificacaoRevisaoPage() {
     });
     // origemDe muda a cada sugestão aceita; a lista só se refaz quando a memória preenche de novo
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [transactions, filter, memoria.rodada]);
+  }, [naBusca, filter, memoria.rodada]);
 
-  const pag = usePaginacao(shown, 'classificacao', filter);
+  // quantos lançamentos cada opção do "Classificar em" alcança
+  const alcanceEmMassa = useMemo(() => {
+    const c = { saida: 0, entrada: 0, buscaSaida: 0, buscaEntrada: 0 };
+    for (const t of transactions) if (!t.ignorado) c[t.direction === 'entrada' ? 'entrada' : 'saida']++;
+    if (busca.ativa) for (const t of shown) c[t.direction === 'entrada' ? 'buscaEntrada' : 'buscaSaida']++;
+    return c;
+  }, [transactions, shown, busca.ativa]);
+
+  // buscou → a ação em massa vale para o que a busca achou (no tipo que apareceu);
+  // limpou → volta para "todas as saídas/entradas"
+  useEffect(() => {
+    setBulkBusca(busca.ativa);
+    if (!busca.ativa) return;
+    const achou = (d: Direction) => (d === 'entrada' ? alcanceEmMassa.buscaEntrada : alcanceEmMassa.buscaSaida);
+    const outra: Direction = bulkDir === 'saida' ? 'entrada' : 'saida';
+    if (achou(bulkDir) === 0 && achou(outra) > 0) {
+      setBulkDir(outra);
+      setBulkClassif('');
+    }
+    // só na hora que a busca liga ou desliga, não a cada letra
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [busca.ativa]);
+
+  const pag = usePaginacao(shown, 'classificacao', `${filter}|${busca.modo}|${busca.termo}`);
 
   // Ctrl+S: o cliente salva pelo "Salvar e aprovar"; o escritório só consulta
   useAtalhoSalvar(() => {
@@ -168,6 +202,11 @@ export function ClassificacaoRevisaoPage() {
     stats.classificados > 0 &&
     temNovidade;
   const ocupado = save.isPending || aprovar.isPending;
+  const alcanceBulk = bulkBusca
+    ? bulkDir === 'entrada'
+      ? alcanceEmMassa.buscaEntrada
+      : alcanceEmMassa.buscaSaida
+    : alcanceEmMassa[bulkDir];
 
   function abrirAprovacao() {
     setIguais(null);
@@ -255,6 +294,28 @@ export function ClassificacaoRevisaoPage() {
     patchMany((t) => antes.has(t.id), valor);
     const nome = catalogo[txn.direction].find((c) => c.id === valor)?.nome ?? '';
     setIguais({ n: preencher.length, nome, antes });
+  }
+
+  /** "Classificar em" → aplicar: com aviso e desfazer, como o "classificados junto". */
+  function aplicarEmMassa() {
+    if (!bulkClassif) return;
+    const linhas = (bulkBusca ? shown : transactions).filter((t) => !t.ignorado && t.direction === bulkDir);
+    if (!linhas.length) return;
+    const antes = new Map(linhas.map((t) => [t.id, get(t.id)]));
+    patchMany((t) => antes.has(t.id), bulkClassif);
+    setIguais(null);
+    const nome = catalogo[bulkDir].find((c) => c.id === bulkClassif)?.nome ?? '';
+    toast({
+      texto: `${plural(linhas.length, 'lançamento classificado', 'lançamentos classificados')}${nome ? ` como “${nome}”` : ''}`,
+      detalhe: 'Confira na tabela e clique em “Salvar e aprovar” para gravar.',
+      duracao: 8000, // tempo de ler e, se for o caso, desfazer
+      acao: {
+        label: 'Desfazer',
+        onClick: () => {
+          for (const [idLinha, anterior] of antes) patchRow(idLinha, anterior);
+        },
+      },
+    });
   }
 
   function desfazerIguais() {
@@ -393,22 +454,31 @@ export function ClassificacaoRevisaoPage() {
           </div>
           {memoria.msg && <p className="text-xs text-slate-600">{memoria.msg}</p>}
 
-          <div className="flex flex-wrap items-end gap-2 border-t border-slate-100 pt-4">
-            <label className="flex flex-col">
+          <div className="grid grid-cols-1 items-end gap-3 border-t border-slate-100 pt-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
+            <label className="flex min-w-0 flex-col">
               <span className="field-label">Classificar em</span>
               <select
-                className="input h-9 w-44"
-                value={bulkDir}
+                className="input h-10"
+                value={`${bulkBusca ? 'busca:' : ''}${bulkDir}`}
                 onChange={(e) => {
-                  setBulkDir(e.target.value as Direction);
-                  setBulkClassif('');
+                  const v = e.target.value;
+                  const dir: Direction = v.endsWith('entrada') ? 'entrada' : 'saida';
+                  setBulkBusca(v.startsWith('busca:'));
+                  if (dir !== bulkDir) setBulkClassif('');
+                  setBulkDir(dir);
                 }}
               >
-                <option value="saida">todas as saídas</option>
-                <option value="entrada">todas as entradas</option>
+                {busca.ativa && (
+                  <>
+                    <option value="busca:saida">as saídas encontradas na busca ({alcanceEmMassa.buscaSaida})</option>
+                    <option value="busca:entrada">as entradas encontradas na busca ({alcanceEmMassa.buscaEntrada})</option>
+                  </>
+                )}
+                <option value="saida">todas as saídas ({alcanceEmMassa.saida})</option>
+                <option value="entrada">todas as entradas ({alcanceEmMassa.entrada})</option>
               </select>
             </label>
-            <label className="flex flex-col">
+            <label className="flex min-w-0 flex-col">
               <span className="field-label">Classificação</span>
               <ClassificacaoSelect
                 clientId={clientId}
@@ -416,21 +486,28 @@ export function ClassificacaoRevisaoPage() {
                 options={catalogo[bulkDir]}
                 value={bulkClassif || null}
                 onChange={(v) => setBulkClassif(v ?? '')}
-                className="input h-9 w-60"
+                className="input h-10"
               />
             </label>
             <button
-              className="btn-ghost btn-sm h-9"
-              disabled={!bulkClassif}
-              onClick={() => patchMany((tx) => tx.direction === bulkDir && !tx.ignorado, bulkClassif || null)}
+              type="button"
+              className="btn-ghost h-10"
+              disabled={!bulkClassif || alcanceBulk === 0}
+              title={alcanceBulk === 0 ? 'Nenhum lançamento nesta opção' : `Classifica ${alcanceBulk} lançamento(s)`}
+              onClick={aplicarEmMassa}
             >
-              aplicar
+              Aplicar
             </button>
+            {bulkBusca && busca.ativa && (
+              <p className="hint mt-0 sm:col-span-3">
+                “Encontradas na busca” são as que a tabela mostra agora: histórico {criterioEmTexto(busca)}, na aba aberta.
+              </p>
+            )}
           </div>
         </div>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+      <div className="flex flex-wrap items-center gap-3 pt-1">
         <Segmented
           label="Filtrar lançamentos"
           value={filter}
@@ -445,18 +522,22 @@ export function ClassificacaoRevisaoPage() {
             { value: 'todas', label: 'Todas', count: stats.ativos },
           ]}
         />
-        {!somenteLeitura && shown.length > 0 && (
-          <p className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
-            Digite as primeiras letras para escolher · <Kbd>Enter</Kbd> próximo · <Kbd>Shift</Kbd>+<Kbd>Enter</Kbd> anterior
-          </p>
-        )}
+        <BuscaHistorico busca={busca} className="w-full md:w-auto md:min-w-[18rem] md:max-w-md md:flex-1" />
       </div>
 
       {!somenteLeitura && shown.length > 0 && (
-        <p className="text-xs text-slate-500">
-          Os lançamentos com a mesma descrição neste extrato são classificados junto.
+        <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-slate-500">
+          Os lançamentos com a mesma descrição neste extrato são classificados junto · Digite as primeiras letras para
+          escolher · <Kbd>Enter</Kbd> próximo · <Kbd>Shift</Kbd>+<Kbd>Enter</Kbd> anterior
         </p>
       )}
+
+      <ResultadoBusca
+        busca={busca}
+        nestaAba={shown.length}
+        emTodas={naBusca.length}
+        onVerTodas={filter === 'todas' ? undefined : () => setFilter('todas')}
+      />
 
       {iguais && (
         <div className="alert alert-info flex flex-wrap items-center gap-x-3 gap-y-1" role="status">
@@ -500,7 +581,9 @@ export function ClassificacaoRevisaoPage() {
               return (
                 <tr key={txn.id} className={origem === 'conferir' ? 'bg-amber-50/60' : ''}>
                   <td className="whitespace-nowrap px-3 py-1.5 text-xs text-slate-600">{formatDate(txn.data)}</td>
-                  <td className="min-w-[14rem] px-3 py-1.5 text-xs text-slate-700">{txn.descricao_raw}</td>
+                  <td className="min-w-[14rem] px-3 py-1.5 text-xs text-slate-700">
+                    <TextoDestacado texto={txn.descricao_raw} busca={busca} />
+                  </td>
                   <td
                     className={`whitespace-nowrap px-3 py-1.5 text-right text-xs font-medium tabular-nums ${
                       txn.direction === 'entrada' ? 'text-green-700' : 'text-slate-700'
@@ -540,7 +623,27 @@ export function ClassificacaoRevisaoPage() {
             })}
           </tbody>
         </table>
-        {shown.length === 0 && <Vazio titulo="Nenhum lançamento neste filtro" texto="Troque o filtro acima para ver os outros lançamentos." />}
+        {shown.length === 0 &&
+          (busca.ativa ? (
+            <Vazio
+              titulo="Nenhum lançamento encontrado"
+              texto={`Nenhum histórico ${criterioEmTexto(busca)}${filter === 'todas' ? '' : ' nesta aba'}.`}
+              acao={
+                <div className="flex flex-wrap justify-center gap-2">
+                  {filter !== 'todas' && naBusca.length > 0 && (
+                    <button type="button" className="btn-primary btn-sm" onClick={() => setFilter('todas')}>
+                      Ver em Todas ({naBusca.length})
+                    </button>
+                  )}
+                  <button type="button" className="btn-ghost btn-sm" onClick={() => busca.setTexto('')}>
+                    Limpar busca
+                  </button>
+                </div>
+              }
+            />
+          ) : (
+            <Vazio titulo="Nenhum lançamento neste filtro" texto="Troque o filtro acima para ver os outros lançamentos." />
+          ))}
       </TabelaRolavel>
 
       <Paginacao

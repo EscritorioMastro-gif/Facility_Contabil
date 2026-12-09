@@ -30,7 +30,7 @@ export function SaldoReconciliacao({
   }
 
   return (
-    <div className="card p-5 text-sm">
+    <div className="card flex flex-col p-5 text-sm">
       <div className="flex items-center justify-between gap-2">
         <p className="card-title">Conferência do saldo bancário</p>
         {onSaldoInicial && !editing && (
@@ -80,7 +80,8 @@ export function SaldoReconciliacao({
           <span className="font-display text-lg font-semibold tabular-nums">{formatMoney(info.finalCents)}</span>
         </div>
       </div>
-      <p className="hint mt-3">
+      {/* ao lado do cabeçalho do Domínio o card estica até a altura dele: o aviso desce pro rodapé */}
+      <p className="hint mt-auto pt-3">
         Compare o saldo final calculado com o saldo do extrato no fim do período. Se não bater, confira o saldo inicial
         ou algum lançamento faltando.
       </p>

@@ -1,4 +1,6 @@
 import { memo } from 'react';
+import { TextoDestacado } from '@/components/BuscaHistorico';
+import type { ModoBusca } from '@/lib/buscaHistorico';
 import { formatDate, formatMoney } from '@/lib/format';
 import type { ComplementoModo, Transaction } from '@/lib/types';
 import { composeComplemento } from './complemento';
@@ -10,12 +12,17 @@ export const TransactionRow = memo(function TransactionRow({
   onPatch,
   complementoModo,
   classificacaoNome,
+  buscaTermo = '',
+  buscaModo = 'comeca',
 }: {
   txn: Transaction;
   draft: RowDraft;
   onPatch: (patch: Partial<RowDraft>) => void;
   complementoModo: ComplementoModo;
   classificacaoNome?: string | null;
+  /** busca pelo histórico (já normalizada): destaca o trecho que bateu */
+  buscaTermo?: string;
+  buscaModo?: ModoBusca;
 }) {
   const ign = draft.ignorado;
   const cents = Math.round(Number(txn.valor) * 100);
@@ -38,7 +45,7 @@ export const TransactionRow = memo(function TransactionRow({
       </td>
       <td className="whitespace-nowrap px-2 py-1 text-xs">{formatDate(txn.data)}</td>
       <td className={`min-w-[12rem] px-2 py-1 text-xs ${ign ? 'line-through' : 'text-slate-700'}`}>
-        {txn.descricao_raw}
+        <TextoDestacado texto={txn.descricao_raw} busca={{ termo: buscaTermo, modo: buscaModo }} />
       </td>
       <td className={`whitespace-nowrap px-2 py-1 text-right text-xs font-medium tabular-nums ${!ign && txn.direction === 'entrada' ? 'text-green-700' : ''}`}>
         {formatMoney(cents)}

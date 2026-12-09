@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { BuscaHistorico, ResultadoBusca } from '@/components/BuscaHistorico';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Paginacao, usePaginacao } from '@/components/Paginacao';
 import { TabelaRolavel } from '@/components/TabelaRolavel';
@@ -9,6 +10,7 @@ import { ETAPAS_IMPORTACAO } from '@/lib/etapas';
 import { useToast } from '@/lib/toast';
 import { useAtalhoSalvar } from '@/lib/useAtalhoSalvar';
 import { ApiError } from '@/lib/api';
+import { criterioEmTexto, useBuscaHistorico } from '@/lib/buscaHistorico';
 import { formatDate, formatMoney } from '@/lib/format';
 import type { Transaction } from '@/lib/types';
 import {
@@ -21,9 +23,9 @@ import {
 import { SaldoReconciliacao } from '@/features/statements/SaldoReconciliacao';
 import { ReimportarExtrato } from '@/features/statements/ReimportarExtrato';
 import { useClassificacoes } from '@/features/classificacao/api';
-import { BulkBar } from './BulkBar';
+import { type AlvoEmMassa, BulkBar } from './BulkBar';
 import { TransactionRow } from './TransactionRow';
-import { useRevisaoDraft } from './useRevisaoDraft';
+import { type RowDraft, useRevisaoDraft } from './useRevisaoDraft';
 
 type Filter = 'todas' | 'entrada' | 'saida' | 'pendentes' | 'conferir' | 'inativadas';
 
@@ -81,19 +83,29 @@ export function RevisaoPage() {
     let prontos = 0;
     let inut = 0;
     let conferir = 0;
+    let entradas = 0;
+    let saidas = 0;
     for (const t of transactions) {
       const d = get(t.id);
       if (d.ignorado) inut++;
-      else if (d.conta_contabil.trim() && d.hist_code.trim()) {
-        prontos++;
-        if (t.origem_preenchimento === 'conferir') conferir++;
-      } else pend++;
+      else {
+        if (t.direction === 'entrada') entradas++;
+        else saidas++;
+        if (d.conta_contabil.trim() && d.hist_code.trim()) {
+          prontos++;
+          if (t.origem_preenchimento === 'conferir') conferir++;
+        } else pend++;
+      }
     }
-    return { pend, prontos, inut, conferir, ativos: transactions.length - inut };
+    return { pend, prontos, inut, conferir, entradas, saidas, ativos: transactions.length - inut };
   }, [transactions, get]);
 
+  // busca pelo histórico do extrato: vale junto com a aba (Saídas + "pix" = as saídas de PIX)
+  const busca = useBuscaHistorico(transactions);
+  const naBusca = useMemo(() => transactions.filter(busca.combina), [transactions, busca.combina]);
+
   const shown = useMemo(() => {
-    return transactions.filter((t) => {
+    return naBusca.filter((t) => {
       const d = get(t.id);
       if (filter === 'todas') return true;
       if (filter === 'inativadas') return d.ignorado;
@@ -102,9 +114,14 @@ export function RevisaoPage() {
       if (filter === 'conferir') return !d.ignorado && t.origem_preenchimento === 'conferir';
       return !d.ignorado && t.direction === filter;
     });
-  }, [transactions, get, filter]);
+  }, [naBusca, get, filter]);
 
-  const pag = usePaginacao(shown, 'revisao', filter);
+  const encontradosAtivos = useMemo(
+    () => (busca.ativa ? shown.filter((t) => !get(t.id).ignorado).length : 0),
+    [busca.ativa, shown, get],
+  );
+
+  const pag = usePaginacao(shown, 'revisao', `${filter}|${busca.modo}|${busca.termo}`);
 
   // Ctrl+S salva (o mesmo que o botão "Salvar")
   useAtalhoSalvar(() => onSave());
@@ -116,15 +133,55 @@ export function RevisaoPage() {
   const complementoModo = st.complemento_modo ?? 'extrato';
   const saldoInicial = Number(st.saldo_inicial ?? 0) || 0;
 
-  function applyConta(dir: 'entrada' | 'saida', conta: string) {
-    patchMany((tx) => tx.direction === dir && !get(tx.id).ignorado, { conta_contabil: conta });
+  /** Lançamentos ativos que uma ação em massa alcança: uma direção inteira ou o que a busca achou na tela. */
+  function linhasDoAlvo(alvo: AlvoEmMassa): Transaction[] {
+    const base = alvo === 'busca' ? shown : transactions.filter((t) => t.direction === alvo);
+    return base.filter((t) => !get(t.id).ignorado);
   }
-  function applyHist(dir: 'entrada' | 'saida', hist: string) {
-    patchMany((tx) => tx.direction === dir && !get(tx.id).ignorado, { hist_code: hist });
+
+  /**
+   * Ação em massa com aviso e "desfazer": só mexe na tela (o rascunho), como
+   * digitar linha a linha — grava ao salvar. O desfazer volta só os campos que
+   * a ação mudou, nas linhas que ela mudou.
+   */
+  function emMassa(linhas: Transaction[], patch: Partial<RowDraft>, texto: string) {
+    if (!linhas.length) return;
+    const campos = Object.keys(patch) as (keyof RowDraft)[];
+    const antes = new Map(linhas.map((t) => [t.id, get(t.id)]));
+    patchMany((t) => antes.has(t.id), patch);
+    toast({
+      texto,
+      detalhe: 'Confira na tabela e salve para gravar.',
+      duracao: 8000, // tempo de ler e, se for o caso, desfazer
+      acao: {
+        label: 'Desfazer',
+        onClick: () => {
+          for (const [idLinha, d] of antes) {
+            patchRow(idLinha, Object.fromEntries(campos.map((c) => [c, d[c]])) as Partial<RowDraft>);
+          }
+        },
+      },
+    });
   }
-  function bulkIgnore(target: 'entrada' | 'saida' | 'reativar') {
-    if (target === 'reativar') patchMany(() => true, { ignorado: false });
-    else patchMany((tx) => tx.direction === target, { ignorado: true });
+
+  const qtdLancamentos = (n: number) => `${n} ${n === 1 ? 'lançamento' : 'lançamentos'}`;
+
+  function applyConta(alvo: AlvoEmMassa, conta: string) {
+    const linhas = linhasDoAlvo(alvo);
+    emMassa(linhas, { conta_contabil: conta }, `Conta ${conta} aplicada em ${qtdLancamentos(linhas.length)}`);
+  }
+  function applyHist(alvo: AlvoEmMassa, hist: string) {
+    const linhas = linhasDoAlvo(alvo);
+    emMassa(linhas, { hist_code: hist }, `Cód. histórico ${hist} aplicado em ${qtdLancamentos(linhas.length)}`);
+  }
+  function bulkIgnore(alvo: AlvoEmMassa | 'reativar') {
+    if (alvo === 'reativar') {
+      const linhas = transactions.filter((t) => get(t.id).ignorado);
+      emMassa(linhas, { ignorado: false }, `${qtdLancamentos(linhas.length)} reativado(s)`);
+      return;
+    }
+    const linhas = linhasDoAlvo(alvo);
+    emMassa(linhas, { ignorado: true }, `${qtdLancamentos(linhas.length)} inativado(s)`);
   }
 
   function onSave() {
@@ -226,27 +283,18 @@ export function RevisaoPage() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-2">
-        <div className="space-y-4">
-          <HeaderForm
-            st={{
-              banco_conta_contabil: st.banco_conta_contabil ?? '',
-              hist_code_entrada: st.hist_code_entrada,
-              hist_code_saida: st.hist_code_saida,
-              lote_numero: st.lote_numero,
-            }}
-            onSave={(f) => header.mutate(f, { onSuccess: () => toast({ texto: 'Cabeçalho salvo' }) })}
-            saving={header.isPending}
-          />
-          <BulkBar
-            onApplyConta={applyConta}
-            onApplyHist={applyHist}
-            onIgnore={bulkIgnore}
-            complementoModo={complementoModo}
-            onComplementoModo={(m) => header.mutate({ complemento_modo: m })}
-            savingModo={header.isPending}
-          />
-        </div>
+      {/* cabeçalho e conferência lado a lado, da mesma altura; ações em massa embaixo, de ponta a ponta */}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+        <HeaderForm
+          st={{
+            banco_conta_contabil: st.banco_conta_contabil ?? '',
+            hist_code_entrada: st.hist_code_entrada,
+            hist_code_saida: st.hist_code_saida,
+            lote_numero: st.lote_numero,
+          }}
+          onSave={(f) => header.mutate(f, { onSuccess: () => toast({ texto: 'Cabeçalho salvo' }) })}
+          saving={header.isPending}
+        />
         <SaldoReconciliacao
           transactions={transactions}
           saldoInicial={saldoInicial}
@@ -254,7 +302,20 @@ export function RevisaoPage() {
         />
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+      <BulkBar
+        onApplyConta={applyConta}
+        onApplyHist={applyHist}
+        onIgnore={bulkIgnore}
+        contagem={{ saida: stats.saidas, entrada: stats.entradas, busca: encontradosAtivos }}
+        buscaAtiva={busca.ativa}
+        criterioBusca={busca.ativa ? criterioEmTexto(busca) : ''}
+        inativados={stats.inut}
+        complementoModo={complementoModo}
+        onComplementoModo={(m) => header.mutate({ complemento_modo: m })}
+        savingModo={header.isPending}
+      />
+
+      <div className="flex flex-wrap items-center gap-3 pt-1">
         <Segmented
           label="Filtrar lançamentos"
           value={filter}
@@ -268,11 +329,19 @@ export function RevisaoPage() {
             { value: 'todas', label: 'Todas', count: transactions.length },
           ]}
         />
-        <p className="hidden items-center gap-1.5 text-xs text-slate-500 lg:flex">
+        <BuscaHistorico busca={busca} className="w-full md:w-auto md:min-w-[18rem] md:max-w-md md:flex-1" />
+        <p className="ml-auto hidden items-center gap-1.5 text-xs text-slate-500 lg:flex">
           <Kbd>Ctrl</Kbd>
           <Kbd>S</Kbd> salva as alterações
         </p>
       </div>
+
+      <ResultadoBusca
+        busca={busca}
+        nestaAba={shown.length}
+        emTodas={naBusca.length}
+        onVerTodas={filter === 'todas' ? undefined : () => setFilter('todas')}
+      />
 
       <Paginacao
         pagina={pag.pagina}
@@ -311,11 +380,33 @@ export function RevisaoPage() {
                 onPatch={(p) => patchRow(txn.id, p)}
                 complementoModo={complementoModo}
                 classificacaoNome={txn.classificacao_id ? classificacaoPorId.get(txn.classificacao_id) : null}
+                buscaTermo={busca.termo}
+                buscaModo={busca.modo}
               />
             ))}
           </tbody>
         </table>
-        {shown.length === 0 && <Vazio titulo="Nenhum lançamento neste filtro" texto="Troque o filtro acima para ver os outros lançamentos." />}
+        {shown.length === 0 &&
+          (busca.ativa ? (
+            <Vazio
+              titulo="Nenhum lançamento encontrado"
+              texto={`Nenhum histórico ${criterioEmTexto(busca)}${filter === 'todas' ? '' : ' nesta aba'}.`}
+              acao={
+                <div className="flex flex-wrap justify-center gap-2">
+                  {filter !== 'todas' && naBusca.length > 0 && (
+                    <button type="button" className="btn-primary btn-sm" onClick={() => setFilter('todas')}>
+                      Ver em Todas ({naBusca.length})
+                    </button>
+                  )}
+                  <button type="button" className="btn-ghost btn-sm" onClick={() => busca.setTexto('')}>
+                    Limpar busca
+                  </button>
+                </div>
+              }
+            />
+          ) : (
+            <Vazio titulo="Nenhum lançamento neste filtro" texto="Troque o filtro acima para ver os outros lançamentos." />
+          ))}
       </TabelaRolavel>
 
       <Paginacao
@@ -442,49 +533,70 @@ function HeaderForm({
     hs !== st.hist_code_saida ||
     lote !== st.lote_numero;
 
+  // Enter em qualquer campo salva, como o botão
   return (
-    <div className="card p-5 text-sm">
+    <form
+      className="card flex flex-col p-5 text-sm"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!dirty || saving) return;
+        onSave({
+          banco_conta_contabil: banco,
+          hist_code_entrada: he,
+          hist_code_saida: hs,
+          lote_numero: lote,
+        });
+      }}
+    >
       <p className="card-title">Cabeçalho do Domínio</p>
-      <div className="mt-3 flex flex-wrap items-end gap-3">
-      <Field label="Conta do banco">
-        <input className="input input-mono h-9 w-28" value={banco} onChange={(e) => setBanco(e.target.value)} />
-      </Field>
-      <Field label="Hist. entrada">
-        <input className="input input-mono h-9 w-20" value={he} onChange={(e) => setHe(e.target.value)} />
-      </Field>
-      <Field label="Hist. saída">
-        <input className="input input-mono h-9 w-20" value={hs} onChange={(e) => setHs(e.target.value)} />
-      </Field>
-      <Field label="Lote Domínio">
-        <input
-          className="input input-mono h-9 w-24"
-          type="number"
-          value={lote}
-          onChange={(e) => setLote(Number(e.target.value))}
-        />
-      </Field>
-      <button
-        className={dirty ? 'btn-primary h-9' : 'btn-ghost h-9'}
-        disabled={!dirty || saving}
-        onClick={() =>
-          onSave({
-            banco_conta_contabil: banco,
-            hist_code_entrada: he,
-            hist_code_saida: hs,
-            lote_numero: lote,
-          })
-        }
-      >
-        {saving ? 'Salvando…' : 'Salvar cabeçalho'}
-      </button>
+      {/* 4 campos numa linha quando o card ocupa a largura toda; 2 × 2 ao lado da conferência */}
+      <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-2">
+        <Field label="Conta do banco">
+          <input className="input input-mono h-10" value={banco} onChange={(e) => setBanco(e.target.value)} />
+        </Field>
+        <Field label="Lote Domínio">
+          <input
+            className="input input-mono h-10"
+            type="number"
+            value={lote}
+            onChange={(e) => setLote(Number(e.target.value))}
+          />
+        </Field>
+        <Field label="Hist. entrada">
+          <input
+            className="input input-mono h-10"
+            inputMode="numeric"
+            value={he}
+            onChange={(e) => setHe(e.target.value)}
+          />
+        </Field>
+        <Field label="Hist. saída">
+          <input
+            className="input input-mono h-10"
+            inputMode="numeric"
+            value={hs}
+            onChange={(e) => setHs(e.target.value)}
+          />
+        </Field>
       </div>
-    </div>
+      <div className="mt-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-2 pt-4">
+        {dirty && !saving && (
+          <span className="flex items-center gap-2 text-xs font-semibold text-amber-700">
+            <span className="h-2 w-2 rounded-full bg-amber-500" aria-hidden="true" />
+            Alterado — falta salvar
+          </span>
+        )}
+        <button type="submit" className={dirty ? 'btn-primary' : 'btn-ghost'} disabled={!dirty || saving}>
+          {saving ? 'Salvando…' : 'Salvar cabeçalho'}
+        </button>
+      </div>
+    </form>
   );
 }
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <label className="flex flex-col">
+    <label className="flex min-w-0 flex-col">
       <span className="field-label">{label}</span>
       {children}
     </label>
