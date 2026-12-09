@@ -255,8 +255,16 @@ escritório seguem exatamente como antes.
    `https://facility-contabil-mastro.onrender.com`; em **Redirect URLs**,
    `https://facility-contabil-mastro.onrender.com/**` e
    `http://localhost:5173/**`.
-4. (Opcional) *Authentication → Emails → Templates → Invite user*: texto do
-   convite em português.
+4. *Authentication → Emails → Templates*: os e-mails que chegam no cliente (e na
+   equipe) ficam em `supabase/templates/` — cole o arquivo inteiro no campo
+   *Message body* (aba *Source*):
+
+   | Modelo no Supabase | Arquivo | Assunto |
+   |---|---|---|
+   | *Invite user* | `convite.html` | `Seu acesso ao Facility Contábil está pronto` |
+   | *Reset Password* | `nova-senha.html` | `Crie uma nova senha — Facility Contábil` |
+
+   O Supabase não lê esses arquivos sozinho: mudou aqui, cole lá de novo.
 
 ## Equipe do escritório
 
