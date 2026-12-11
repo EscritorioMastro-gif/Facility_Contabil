@@ -258,18 +258,31 @@ function ExtratoDoMes({ x }: { x: ExtratoPainel }) {
           Na pasta: {x.na_pasta_nome} · {x.na_pasta_pc} · {dataHora(x.na_pasta_em)}
         </p>
       )}
-      <Link
-        to={destinoDoExtrato(x)}
-        className="btn-ghost btn-sm mt-1.5"
-        title={
-          x.status === 'classificacao'
-            ? 'Ainda com o cliente: abre a classificação, de onde se puxa para a Importação'
-            : 'Abre a Revisão das contas deste extrato na Importação'
-        }
-      >
-        {x.status === 'classificacao' ? 'Ver classificação' : 'Revisar lançamentos'}
-        <IconSetaDireita className="h-3.5 w-3.5" />
-      </Link>
+      <div className="mt-1.5 flex flex-wrap gap-2">
+        {/* classificado 100% e não gerou sozinho: vai direto pôr as contas (2026-12-11: "pra eu ir pra colocar as contas?") */}
+        {classificando && x.sem_classificacao === 0 && (
+          <Link
+            to={`/importar?puxar=${x.statement_id}`}
+            className="btn-primary btn-sm"
+            title="Puxa este extrato para a Importação: as classificações que já têm conta vêm preenchidas, falta pôr a das outras"
+          >
+            Colocar as contas
+            <IconSetaDireita className="h-3.5 w-3.5" />
+          </Link>
+        )}
+        <Link
+          to={destinoDoExtrato(x)}
+          className="btn-ghost btn-sm"
+          title={
+            x.status === 'classificacao'
+              ? 'Ainda com o cliente: abre a classificação, de onde se puxa para a Importação'
+              : 'Abre a Revisão das contas deste extrato na Importação'
+          }
+        >
+          {x.status === 'classificacao' ? 'Ver classificação' : 'Revisar lançamentos'}
+          <IconSetaDireita className="h-3.5 w-3.5" />
+        </Link>
+      </div>
     </li>
   );
 }
