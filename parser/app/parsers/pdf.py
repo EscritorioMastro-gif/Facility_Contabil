@@ -594,6 +594,182 @@ def _parse_bb_extrato_cc_pdf(content: bytes, password: str | None, text: str) ->
 
 
 # --------------------------------------------------------------------------- #
+# Bradesco "DEMONSTRATIVO MENSAL - CONTA CORRENTE" — o extrato antigo, colunas
+# DATA / HISTÓRICO / DOCTO / CRÉDITO / DÉBITO / SALDO. A data (ano com 2 dígitos,
+# "02/09/26") só vem no 1º lançamento do dia; o complemento do histórico (o
+# "REM: FULANO 10/09" do Pix, o "CESTA PJ FACIL 1" da tarifa) vem na linha de
+# baixo, sem valor; e o sentido só se sabe pela COLUNA do valor (crédito ou
+# débito, sem sinal). Lido como texto corrido, o leitor genérico não achava a
+# data e leu 1 de 9 lançamentos, e como entrada, no extrato de 09/2026 de um
+# cliente (2026-12-10). Lido pelas posições das palavras; a coluna SALDO e a
+# linha "TOTAL DA MOVIMENTAÇÃO" conferem o que foi lido.
+# --------------------------------------------------------------------------- #
+_BRA_DEM_DATA_RE = re.compile(r"\d{2}/\d{2}/\d{2}(?:\d{2})?")
+_BRA_DEM_VALOR_RE = re.compile(rf"-?{_MONEY}-?")
+_BRA_DEM_COLUNAS = {
+    "hist": re.compile(r"HIST[ÓO]RICO", re.I),
+    "docto": re.compile(r"DOCTO\.?", re.I),
+    "credito": re.compile(r"CR[ÉE]DITO", re.I),
+    "debito": re.compile(r"D[ÉE]BITO", re.I),
+    "saldo": re.compile(r"SALDO", re.I),
+}
+# complemento do histórico: até ~1,5 linha abaixo da anterior (a linha tem ~8 pt)
+_BRA_DEM_MAX_PULO = 12
+
+
+def _bra_dem_colunas(words: list[dict]) -> dict | None:
+    """A linha DATA HISTÓRICO DOCTO CRÉDITO DÉBITO SALDO: topo e a palavra de cada coluna."""
+    for data in (w for w in words if w["text"].upper() == "DATA"):
+        cab: dict = {"top": data["top"], "data": data}
+        for w in words:
+            if abs(w["top"] - data["top"]) >= 2:
+                continue
+            for nome, rx in _BRA_DEM_COLUNAS.items():
+                if nome not in cab and rx.fullmatch(w["text"]):
+                    cab[nome] = w
+        if all(nome in cab for nome in _BRA_DEM_COLUNAS):
+            return cab
+    return None
+
+
+def _bra_dem_centavos(texto: str) -> int:
+    """"1.234,56" / "-1,15" / "1,15-" em centavos, com sinal."""
+    c = to_cents(Decimal(texto.strip("-").replace(".", "").replace(",", ".")))
+    return -c if "-" in texto else c
+
+
+def _bra_dem_linhas(words: list[dict]) -> list[list[dict]]:
+    linhas: list[list[dict]] = []
+    for w in sorted(words, key=lambda w: (w["top"], w["x0"])):
+        if linhas and abs(linhas[-1][0]["top"] - w["top"]) < 2:
+            linhas[-1].append(w)
+        else:
+            linhas.append([w])
+    return [sorted(linha, key=lambda w: w["x0"]) for linha in linhas]
+
+
+def _parse_bradesco_demonstrativo_pdf(text: str, palavras: list[list[dict]]) -> ParseResult:
+    txns: list[NormalizedTransaction] = []
+    seen: list[date] = []
+    cab: dict | None = None
+    data_atual: date | None = None
+    saldo: int | None = None  # SALDO ANTERIOR + o que foi lido até aqui
+    saldo_errado = 0
+    total_errado = 0
+    lido_no_mes = [0, 0]  # entradas, saídas desde o SALDO ANTERIOR (o TOTAL é por mês)
+    sem_data = 0
+    abertos: list[NormalizedTransaction] = []  # os da última linha com valor (recebem o complemento)
+    top_anterior: float | None = None
+
+    for words in palavras:
+        da_pagina = _bra_dem_colunas(words)
+        cab = da_pagina or cab  # página sem o cabeçalho usa as colunas da anterior
+        if cab is None:
+            continue
+        topo = da_pagina["top"] + 2 if da_pagina else -1.0
+        x_hist = cab["hist"]["x0"] - 2
+        x_docto0, x_docto1 = cab["docto"]["x0"] - 4, cab["docto"]["x1"] + 4
+        x_debito, x_saldo = cab["debito"]["x0"], cab["saldo"]["x0"]
+        top_anterior = None  # página nova: o complemento pode vir na 1ª linha dela
+
+        for linha in _bra_dem_linhas([w for w in words if w["top"] > topo]):
+            datas, hist, docs, creditos, debitos, saldos, outras = [], [], [], [], [], [], []
+            for w in linha:
+                meio = (w["x0"] + w["x1"]) / 2
+                if w["x1"] <= x_hist and _BRA_DEM_DATA_RE.fullmatch(w["text"]):
+                    datas.append(w)
+                elif _BRA_DEM_VALOR_RE.fullmatch(w["text"]) and w["x1"] > x_docto1:
+                    if w["x1"] < x_debito:
+                        creditos.append(w)
+                    elif w["x1"] < x_saldo:
+                        debitos.append(w)
+                    else:
+                        saldos.append(w)
+                elif x_docto0 <= meio <= x_docto1 and w["text"].isdigit():
+                    docs.append(w)
+                elif w["x0"] >= x_hist and meio < x_docto0:
+                    hist.append(w)
+                else:
+                    outras.append(w)
+            if not (datas or hist or docs or creditos or debitos or saldos):
+                continue  # fora da tabela (título/rodapé da página): não mexe em nada
+
+            if datas:
+                data_atual = parse_date(datas[0]["text"]) or data_atual
+            desc = " ".join(w["text"] for w in hist)
+            impresso = _bra_dem_centavos(saldos[-1]["text"]) if saldos else None
+
+            if re.match(r"TOTAL\b", desc, re.I):  # "TOTAL DA MOVIMENTAÇÃO" do mês: confere e segue
+                impresso_total = [sum(abs(_bra_dem_centavos(w["text"])) for w in col) for col in (creditos, debitos)]
+                if re.match(r"TOTAL\s+DA\s+MOVIMENTA", desc, re.I) and impresso_total != lido_no_mes:
+                    total_errado += 1
+                lido_no_mes = [0, 0]
+                abertos, top_anterior = [], None
+                continue
+            if _SKIP_DESC.search(desc):  # SALDO ANTERIOR: o ponto de partida da conferência
+                saldo = impresso if impresso is not None else saldo
+                lido_no_mes = [0, 0]
+                abertos, top_anterior = [], None
+                continue
+
+            valores = [(w, True) for w in creditos] + [(w, False) for w in debitos]
+            if valores and data_atual is None:
+                sem_data += len(valores)
+                abertos, top_anterior = [], None
+                continue
+            if valores:
+                abertos = []
+                for w, entrada in sorted(valores, key=lambda v: v[0]["x0"]):
+                    centavos = abs(_bra_dem_centavos(w["text"]))
+                    if centavos == 0:
+                        continue
+                    t = NormalizedTransaction(
+                        date=data_atual.isoformat(),
+                        description=desc,
+                        amount_cents=centavos,
+                        direction="entrada" if entrada else "saida",
+                        raw={"ordem": len(txns), "doc": " ".join(d["text"] for d in docs)},
+                    )
+                    txns.append(t)
+                    abertos.append(t)
+                    seen.append(data_atual)
+                    lido_no_mes[0 if entrada else 1] += centavos
+                    if saldo is not None:
+                        saldo += centavos if entrada else -centavos
+                top_anterior = linha[0]["top"]
+            else:
+                # linha sem valor: complemento do histórico do lançamento de cima
+                # (só se estiver toda na coluna do histórico e colada na de cima)
+                perto = top_anterior is None or linha[0]["top"] - top_anterior <= _BRA_DEM_MAX_PULO
+                if abertos and hist and not (datas or docs or saldos or outras) and perto:
+                    for t in abertos:
+                        t.description = f"{t.description} {desc}"
+                    top_anterior = linha[0]["top"]
+                else:
+                    abertos, top_anterior = [], None
+
+            if impresso is not None:
+                if saldo is not None and saldo != impresso:
+                    saldo_errado += 1
+                saldo = impresso  # um erro não contamina os dias seguintes
+
+    r = _result(text, txns, seen)
+    if saldo_errado:
+        r.warnings.append(
+            "o saldo impresso no extrato do Bradesco não bate com os lançamentos lidos em "
+            f"{saldo_errado} dia(s) — confira os valores ou mande o extrato em OFX/CSV"
+        )
+    if total_errado:
+        r.warnings.append(
+            "o total de créditos/débitos lido não bate com o TOTAL DA MOVIMENTAÇÃO do "
+            "extrato do Bradesco — confira os valores ou mande o extrato em OFX/CSV"
+        )
+    if sem_data:
+        r.warnings.append(f"{sem_data} lançamento(s) sem data no extrato do Bradesco ficaram de fora — confira")
+    return r
+
+
+# --------------------------------------------------------------------------- #
 # Mercado Pago "EXTRATO DE CONTA" — tabela Data/Descrição/ID da operação/Valor/
 # Saldo, data com hífen ("01-08-2026") e valor com sinal ("R$ -1.000,00"). Lido
 # pelas posições, igual ao BB "Extrato de Conta Corrente": cada lançamento fica
@@ -927,7 +1103,12 @@ def _com_titular(r: ParseResult, text: str) -> ParseResult:
 
 
 def _parse_pdf_lido(content: bytes, password: str | None, text: str, palavras: list[list[dict]]) -> ParseResult:
+    from .bradesco import eh_demonstrativo_mensal
 
+    if eh_demonstrativo_mensal(text):
+        r = _parse_bradesco_demonstrativo_pdf(text, palavras)
+        if r.transactions:
+            return r
     if _looks_like_mercadopago(text):
         r = _parse_mercadopago_pdf(content, password, text)
         if r.transactions:

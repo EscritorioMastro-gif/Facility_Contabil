@@ -35,10 +35,24 @@ class _ComDescricao(Protocol):
     description: str
 
 
+# o extrato antigo: "DEMONSTRATIVO MENSAL - CONTA CORRENTE", colunas DATA
+# HISTÓRICO DOCTO CRÉDITO DÉBITO SALDO (lido pelas posições em pdf.py). O nome
+# do banco também não vem no texto; o "INVEST FACIL"/"CESTA PJ FACIL" sim.
+_DEMONSTRATIVO = re.compile(r"DEMONSTRATIVO\s+MENSAL\s*-\s*CONTA\s+CORRENTE", re.IGNORECASE)
+_DEMONSTRATIVO_COLUNAS = re.compile(
+    r"\bDATA\s+HIST[ÓO]RICO\s+DOCTO\.?\s+CR[ÉE]DITO\s+D[ÉE]BITO\s+SALDO\b", re.IGNORECASE
+)
+
+
+def eh_demonstrativo_mensal(texto: str) -> bool:
+    return bool(_DEMONSTRATIVO.search(texto)) and bool(_DEMONSTRATIVO_COLUNAS.search(texto))
+
+
 def eh_extrato_bradesco(texto: str) -> bool:
     """O texto do PDF é de extrato do Bradesco? O "Ag: | CC:" do cabeçalho, ou o
-    nome do banco no começo do texto (no corpo pode ser só uma TED pro Bradesco)."""
-    return bool(_AG_CC.search(texto)) or bool(_NOME.search(texto[:600]))
+    nome do banco no começo do texto (no corpo pode ser só uma TED pro Bradesco),
+    ou o "Demonstrativo mensal" antigo."""
+    return bool(_AG_CC.search(texto)) or bool(_NOME.search(texto[:600])) or eh_demonstrativo_mensal(texto)
 
 
 def eh_codigo_bradesco(bank_id: str | None) -> bool:
