@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
-import { IconChave, IconCopiar, IconPainel } from '@/components/icons';
+import { IconChave, IconCopiar, IconPainel, IconSetaDireita } from '@/components/icons';
 import { BarraProgresso, CarregandoLinhas, ErroCarregar, PageHeader, Segmented, Vazio } from '@/components/ui';
 import { useToast } from '@/lib/toast';
 import { useChavePasta, useGerarChavePasta, usePainel, type EmpresaPainel, type ExtratoPainel, type Situacao } from './api';
@@ -171,6 +171,23 @@ function LinhaEmpresa({
       <td className="px-4 py-3">
         <p className="font-medium text-slate-800">{empresa.razao_social}</p>
         <p className="font-mono text-[11px] text-slate-500">Domínio {empresa.dominio_code}</p>
+        {/* atalhos pros históricos já filtrados no cliente (2026-12-11) */}
+        <p className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[11px]">
+          <Link
+            to={`/historico?cliente=${empresa.client_id}`}
+            className="link"
+            title="Histórico de importações deste cliente: abrir a revisão dos lançamentos, baixar de novo"
+          >
+            Histórico Importação
+          </Link>
+          <Link
+            to={`/classificacao/historico?cliente=${empresa.client_id}`}
+            className="link"
+            title="Extratos que este cliente classificou"
+          >
+            Histórico Classificações
+          </Link>
+        </p>
       </td>
       <td className="px-4 py-3">
         <span className={`chip chip-dot ${cfg.chip}`}>{doMes.texto}</span>
@@ -241,6 +258,18 @@ function ExtratoDoMes({ x }: { x: ExtratoPainel }) {
           Na pasta: {x.na_pasta_nome} · {x.na_pasta_pc} · {dataHora(x.na_pasta_em)}
         </p>
       )}
+      <Link
+        to={destinoDoExtrato(x)}
+        className="btn-ghost btn-sm mt-1.5"
+        title={
+          x.status === 'classificacao'
+            ? 'Ainda com o cliente: abre a classificação, de onde se puxa para a Importação'
+            : 'Abre a Revisão das contas deste extrato na Importação'
+        }
+      >
+        {x.status === 'classificacao' ? 'Ver classificação' : 'Revisar lançamentos'}
+        <IconSetaDireita className="h-3.5 w-3.5" />
+      </Link>
     </li>
   );
 }

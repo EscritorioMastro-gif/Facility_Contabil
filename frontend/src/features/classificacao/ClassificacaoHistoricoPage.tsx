@@ -8,6 +8,7 @@ import { ApiError } from '@/lib/api';
 import { useAuth } from '@/auth/useAuth';
 import { formatDate } from '@/lib/format';
 import type { Statement, StatementStatus } from '@/lib/types';
+import { useClienteNaUrl } from '@/lib/clienteNaUrl';
 import { useClients } from '@/features/clients/api';
 import { useDeleteStatement, useStatementsPaginados } from '@/features/statements/api';
 import { dataHora, parteAprovada, situacaoAprovacao } from './aprovacao';
@@ -24,7 +25,7 @@ const STATUS_LABEL: Partial<Record<StatementStatus, { text: string; cls: string 
 export function ClassificacaoHistoricoPage() {
   const { data: clients } = useClients({ ativo: 'all' });
   const { ehCliente } = useAuth();
-  const [clientId, setClientId] = useState('');
+  const [clientId, setClientId] = useClienteNaUrl(); // o Painel abre já no cliente
   // todos os extratos ficam no histórico, página a página (sem teto de quantos aparecem)
   const [porPagina, setPorPagina] = useItensPorPagina('historico-classificacao');
   const [pagina, setPagina] = useState(1);

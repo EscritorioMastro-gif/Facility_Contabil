@@ -7,6 +7,7 @@ import { Paginacao, useItensPorPagina } from '@/components/Paginacao';
 import { ApiError } from '@/lib/api';
 import { formatDate, formatMoney } from '@/lib/format';
 import type { Statement, StatementStatus } from '@/lib/types';
+import { useClienteNaUrl } from '@/lib/clienteNaUrl';
 import { useClients } from '@/features/clients/api';
 import { useDeleteStatement, useDeleteStatements, useStatementsPaginados } from '@/features/statements/api';
 import { BaixarDominio } from '@/features/statements/BaixarDominio';
@@ -21,7 +22,7 @@ const STATUS_LABEL: Partial<Record<StatementStatus, { text: string; cls: string 
 
 export function HistoricoPage() {
   const { data: clients } = useClients({ ativo: 'all' });
-  const [clientId, setClientId] = useState('');
+  const [clientId, setClientId] = useClienteNaUrl(); // o Painel abre já no cliente
   const [status, setStatus] = useState<StatementStatus | ''>('');
   // todos os extratos ficam no histórico, página a página (sem teto de quantos aparecem)
   const [porPagina, setPorPagina] = useItensPorPagina('historico');
