@@ -104,6 +104,8 @@ export type Statement = {
   aprovado_pendentes?: number | null;
   /** última mudança num lançamento já aprovado; depois da aprovação = aprovação não vale mais */
   classificacao_alterada_em?: string | null;
+  /** o sistema marcou transferência entre contas depois de o extrato ser puxado/gerado (migration 0040) */
+  sistema_alterou_em?: string | null;
   client?: Pick<Client, 'id' | 'razao_social' | 'cnpj' | 'dominio_code'> & { conta_width?: number };
 };
 
@@ -126,7 +128,17 @@ export type Transaction = {
   classificacao_origem?: 'memoria' | 'conferir' | null;
   /** classificação que o cliente aprovou (null = ainda não aprovado) — migration 0028 */
   aprovado_classificacao_id?: string | null;
+  /** classificado pelo sistema (o cliente não troca) — migration 0040 */
+  regra_sistema?: RegraSistema | null;
+  /** transferência entre contas: o lançamento do outro lado (extrato de outra conta da empresa) */
+  transferencia_par_id?: string | null;
+  /** classificação que o lançamento tinha antes de o sistema marcar */
+  sistema_antes_id?: string | null;
+  /** o sistema trocou uma classificação que o cliente já tinha aprovado */
+  sistema_alterou_em?: string | null;
 };
+
+export type RegraSistema = 'aplicacao' | 'resgate' | 'rendimento' | 'transferencia';
 
 export type Classificacao = {
   id: string;

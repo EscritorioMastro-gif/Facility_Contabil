@@ -3,6 +3,7 @@ import { TextoDestacado } from '@/components/BuscaHistorico';
 import type { ModoBusca } from '@/lib/buscaHistorico';
 import { formatDate, formatMoney } from '@/lib/format';
 import type { ComplementoModo, Transaction } from '@/lib/types';
+import { transferenciaDoPar } from '@/features/classificacao/regraSistema';
 import { composeComplemento } from './complemento';
 import type { RowDraft } from './useRevisaoDraft';
 
@@ -25,6 +26,7 @@ export const TransactionRow = memo(function TransactionRow({
   buscaModo?: ModoBusca;
 }) {
   const ign = draft.ignorado;
+  const transf = transferenciaDoPar(txn);
   const cents = Math.round(Number(txn.valor) * 100);
   const preview = composeComplemento(
     complementoModo,
@@ -61,16 +63,32 @@ export const TransactionRow = memo(function TransactionRow({
         {classificacaoNome || <span className="text-slate-300">—</span>}
       </td>
       <td className="px-1 py-1">
-        <input
-          className={`input input-mono h-8 w-24 rounded-lg px-2 py-1 text-xs disabled:bg-slate-100 ${
-            !ign && !draft.conta_contabil.trim() ? 'border-amber-300 bg-amber-50/40' : ''
-          }`}
-          aria-label={`Conta contábil — ${txn.descricao_raw}`}
-          value={draft.conta_contabil}
-          disabled={ign}
-          onChange={(e) => onPatch({ conta_contabil: e.target.value })}
-          placeholder="conta"
-        />
+        {transf === 'entrada' ? (
+          <span
+            className="chip chip-sky whitespace-nowrap"
+            title="Transferência entre contas da empresa: a contrapartida é a conta do banco do extrato que pagou (automático ao gerar)"
+          >
+            banco da outra conta
+          </span>
+        ) : transf === 'saida' ? (
+          <span
+            className="chip chip-slate whitespace-nowrap"
+            title="Transferência entre contas da empresa: o lançamento entra no arquivo do extrato da conta que recebeu — aqui não entra"
+          >
+            não entra
+          </span>
+        ) : (
+          <input
+            className={`input input-mono h-8 w-24 rounded-lg px-2 py-1 text-xs disabled:bg-slate-100 ${
+              !ign && !draft.conta_contabil.trim() ? 'border-amber-300 bg-amber-50/40' : ''
+            }`}
+            aria-label={`Conta contábil — ${txn.descricao_raw}`}
+            value={draft.conta_contabil}
+            disabled={ign}
+            onChange={(e) => onPatch({ conta_contabil: e.target.value })}
+            placeholder="conta"
+          />
+        )}
       </td>
       <td className="px-1 py-1">
         <input

@@ -24,6 +24,8 @@ import { AvisoAprovacao, HistoricoAprovacoes, ModalAprovacao } from './Aprovacao
 import { plural, situacaoAprovacao } from './aprovacao';
 import { AvisoRetiradas } from './AvisoRetiradas';
 import { mesesAcimaDoLimite, textoRetiradasAprovacao, useRetiradasExtrato } from './retiradas';
+import { ehTransferencia } from './regraSistema';
+import { AvisoSistemaAlterou, SeloSistema } from './sistema';
 
 type Filter = 'todas' | 'entrada' | 'saida' | 'pendentes' | 'sugestoes';
 
@@ -62,6 +64,8 @@ export function ClassificacaoRevisaoPage() {
   const { data: saidas } = useClassificacoes(clientId, 'saida');
   const catalogo = useMemo(() => ({ entrada: entradas ?? [], saida: saidas ?? [] }), [entradas, saidas]);
   const lista = useMemo(() => [...catalogo.entrada, ...catalogo.saida], [catalogo]);
+  const nomeDe = (classifId: string | null | undefined) =>
+    classifId ? (lista.find((c) => c.id === classifId)?.nome ?? null) : null;
 
   useEffect(() => {
     if (!isDirty) return;
@@ -126,8 +130,11 @@ export function ClassificacaoRevisaoPage() {
   // quantos lançamentos cada opção do "Classificar em" alcança
   const alcanceEmMassa = useMemo(() => {
     const c = { saida: 0, entrada: 0, buscaSaida: 0, buscaEntrada: 0 };
-    for (const t of transactions) if (!t.ignorado) c[t.direction === 'entrada' ? 'entrada' : 'saida']++;
-    if (busca.ativa) for (const t of shown) c[t.direction === 'entrada' ? 'buscaEntrada' : 'buscaSaida']++;
+    // o que o sistema classificou não entra na ação em massa
+    for (const t of transactions) if (!t.ignorado && !t.regra_sistema) c[t.direction === 'entrada' ? 'entrada' : 'saida']++;
+    if (busca.ativa) {
+      for (const t of shown) if (!t.regra_sistema) c[t.direction === 'entrada' ? 'buscaEntrada' : 'buscaSaida']++;
+    }
     return c;
   }, [transactions, shown, busca.ativa]);
 
@@ -274,11 +281,17 @@ export function ClassificacaoRevisaoPage() {
   function classificar(txn: Transaction, valor: string | null) {
     patchRow(txn.id, valor);
     if (!valor) return;
+    // transferência entre contas vale lançamento por lançamento (o sistema confere o outro lado de cada um)
+    if (ehTransferencia(nomeDe(valor))) {
+      setIguais(null);
+      return;
+    }
     const chave = chaveDaDescricao(txn.descricao_raw);
     const mesmas = transactions.filter(
       (t) =>
         t.id !== txn.id &&
         !t.ignorado &&
+        !t.regra_sistema &&
         t.direction === txn.direction &&
         chaveDaDescricao(t.descricao_raw) === chave,
     );
@@ -299,7 +312,17 @@ export function ClassificacaoRevisaoPage() {
   /** "Classificar em" → aplicar: com aviso e desfazer, como o "classificados junto". */
   function aplicarEmMassa() {
     if (!bulkClassif) return;
-    const linhas = (bulkBusca ? shown : transactions).filter((t) => !t.ignorado && t.direction === bulkDir);
+    if (ehTransferencia(nomeDe(bulkClassif))) {
+      toast({
+        texto: 'Transferência entre contas se escolhe lançamento por lançamento',
+        detalhe: 'O sistema confere, para cada um, se o outro lado está no extrato de outra conta da empresa.',
+      });
+      return;
+    }
+    // o que o sistema classificou não muda
+    const linhas = (bulkBusca ? shown : transactions).filter(
+      (t) => !t.ignorado && !t.regra_sistema && t.direction === bulkDir,
+    );
     if (!linhas.length) return;
     const antes = new Map(linhas.map((t) => [t.id, get(t.id)]));
     patchMany((t) => antes.has(t.id), bulkClassif);
@@ -344,6 +367,9 @@ export function ClassificacaoRevisaoPage() {
 
   const saveErr =
     save.error instanceof ApiError ? save.error.message : save.error ? String(save.error) : null;
+  // linhas que o backend recusou (transferência sem o outro lado, lançamento do sistema) ficam em vermelho
+  const idsRecusados = save.error instanceof ApiError ? (save.error.details as { ids?: unknown } | undefined)?.ids : null;
+  const recusados = new Set<string>(Array.isArray(idsRecusados) ? idsRecusados.map(String) : []);
 
   const voltar = () => (isDirty ? setConfirmSair(true) : navigate('/classificacao/historico'));
   const etapa = jaPuxado ? 3 : stats.pend === 0 && stats.ativos > 0 ? 2 : 1;
@@ -371,6 +397,7 @@ export function ClassificacaoRevisaoPage() {
       </PageHeader>
 
       <AvisoRetiradas meses={mesesAcima} ehCliente={ehCliente} />
+      <AvisoSistemaAlterou st={st} ehCliente={ehCliente} />
       <AvisoAprovacao st={st} ehCliente={ehCliente} />
       <HistoricoAprovacoes st={st} ehCliente={ehCliente} />
 
@@ -576,10 +603,15 @@ export function ClassificacaoRevisaoPage() {
           </thead>
           <tbody className="divide-y divide-slate-100">
             {pag.daPagina.map((txn: Transaction, i) => {
-              const origem = origemDe(txn);
+              const doSistema = !!txn.regra_sistema;
+              const origem = doSistema ? null : origemDe(txn);
               const vazio = !get(txn.id);
+              const recusado = recusados.has(txn.id);
               return (
-                <tr key={txn.id} className={origem === 'conferir' ? 'bg-amber-50/60' : ''}>
+                <tr
+                  key={txn.id}
+                  className={recusado ? 'bg-red-50' : origem === 'conferir' ? 'bg-amber-50/60' : ''}
+                >
                   <td className="whitespace-nowrap px-3 py-1.5 text-xs text-slate-600">{formatDate(txn.data)}</td>
                   <td className="min-w-[14rem] px-3 py-1.5 text-xs text-slate-700">
                     <TextoDestacado texto={txn.descricao_raw} busca={busca} />
@@ -609,13 +641,16 @@ export function ClassificacaoRevisaoPage() {
                         value={get(txn.id)}
                         onChange={(v) => classificar(txn, v)}
                         onKeyDown={(e) => navegar(e, i)}
-                        disabled={somenteLeitura}
+                        disabled={somenteLeitura || doSistema}
                         className={`input h-8 w-60 rounded-lg px-2 py-1 text-xs disabled:bg-slate-100 ${
                           vazio && !somenteLeitura ? 'border-amber-300 bg-amber-50/40 text-slate-500' : ''
                         }`}
                       />
+                      <SeloSistema txn={txn} nomeAntes={nomeDe(txn.sistema_antes_id)} />
                       <SeloMemoria origem={origem} />
-                      <SeloAprovado aprovado={txn.aprovado_classificacao_id ?? null} atual={get(txn.id)} />
+                      {!(doSistema && txn.sistema_alterou_em) && (
+                        <SeloAprovado aprovado={txn.aprovado_classificacao_id ?? null} atual={get(txn.id)} />
+                      )}
                     </div>
                   </td>
                 </tr>

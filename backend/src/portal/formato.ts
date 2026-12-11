@@ -9,7 +9,7 @@ export const STMT_COLS_PORTAL =
   'id, client_id, arquivo_nome, formato, period_start, period_end, status, origem_modulo, totais, erro_msg, created_at, updated_at, aprovado_em, aprovado_por_email, aprovado_qtd, aprovado_pendentes, classificacao_alterada_em';
 
 export const TXN_COLS_PORTAL =
-  'id, ordem, data, descricao_raw, valor, direction, ignorado, classificacao_id, classificacao_origem, aprovado_classificacao_id';
+  'id, ordem, data, descricao_raw, valor, direction, ignorado, classificacao_id, classificacao_origem, aprovado_classificacao_id, regra_sistema, sistema_antes_id, sistema_alterou_em';
 
 type Linha = Record<string, unknown>;
 type ClienteEmbed = { razao_social?: unknown; cnpj?: unknown } | null | undefined;
@@ -68,6 +68,10 @@ export function paraLancamento(t: Linha) {
     classificacao_id: t.classificacao_id ?? null,
     classificacao_origem: t.classificacao_origem ?? null,
     aprovado_classificacao_id: t.aprovado_classificacao_id ?? null,
+    // classificado pelo sistema (aplicação/resgate/rendimento/transferência)
+    regra_sistema: t.regra_sistema ?? null,
+    sistema_antes_id: t.sistema_antes_id ?? null,
+    sistema_alterou_em: t.sistema_alterou_em ?? null,
     // fluxo contábil — fora do portal
     conta_contabil: null,
     hist_code: null,

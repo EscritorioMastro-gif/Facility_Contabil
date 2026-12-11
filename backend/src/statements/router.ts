@@ -21,6 +21,7 @@ import { callParser, callParserExcel, lerPlanilha, type ParseResult } from './pa
 import { classify, memoryKey, type Rule } from '../rules/match.js';
 import { buildDominioFile, ExportError, type ExportLancamento } from '../dominio/exporter.js';
 import { sugerirClassificacoes } from '../classificacoes/memoria.js';
+import { classificarPeloSistema } from '../classificacoes/sistema.js';
 import { impressaoDoExtrato } from './impressao.js';
 import { conferirTravas, type Conferencia, type PedidoTravas, type QuemEnvia } from './travas.js';
 import type { ComplementoModo } from '../dominio/complemento.js';
@@ -32,9 +33,9 @@ const upload = multer({
 
 const BUCKET = 'statements';
 const STMT_COLS =
-  'id, client_id, arquivo_nome, storage_path, formato, banco_id, conta_ofx, period_start, period_end, banco_conta_contabil, hist_code_entrada, hist_code_saida, lote_numero, saldo_inicial, saldo_final, complemento_modo, status, origem_modulo, excel_mapeamento, erro_msg, totais, created_at, updated_at, aprovado_em, aprovado_por_email, aprovado_qtd, aprovado_pendentes, classificacao_alterada_em, titular_doc, conta_chave, conferencia';
+  'id, client_id, arquivo_nome, storage_path, formato, banco_id, conta_ofx, period_start, period_end, banco_conta_contabil, hist_code_entrada, hist_code_saida, lote_numero, saldo_inicial, saldo_final, complemento_modo, status, origem_modulo, excel_mapeamento, erro_msg, totais, created_at, updated_at, aprovado_em, aprovado_por_email, aprovado_qtd, aprovado_pendentes, classificacao_alterada_em, titular_doc, conta_chave, conferencia, sistema_alterou_em';
 const TXN_COLS =
-  'id, ordem, data, descricao_raw, valor, direction, conta_contabil, hist_code, hist_complemento, cod_complemento_hist, ignorado, regra_id, origem_preenchimento, classificacao_id, classificacao_origem, aprovado_classificacao_id';
+  'id, ordem, data, descricao_raw, valor, direction, conta_contabil, hist_code, hist_complemento, cod_complemento_hist, ignorado, regra_id, origem_preenchimento, classificacao_id, classificacao_origem, aprovado_classificacao_id, regra_sistema, transferencia_par_id, sistema_antes_id, sistema_alterou_em';
 
 /**
  * Só o cliente classifica (pedido de 2026-11-24, migration 0031): o login do
@@ -305,6 +306,10 @@ export async function gravarLancamentos(
     .select(STMT_COLS)
     .single();
   if (uErr) throw mapPgrstError(uErr, 'finalizar importação');
+
+  // módulo Classificação: aplicação/resgate/rendimento pelos termos do banco e
+  // transferência com as outras contas da empresa (precisa da conta já gravada)
+  if (p.statusFinal === 'classificacao') await classificarPeloSistema(supabase, p.statementId);
 
   const transactions = await lerTodas(
     (de, ate) =>
@@ -848,6 +853,72 @@ async function avancarSaldoCliente(supabase: SupabaseClient, statementId: string
   };
 }
 
+type LinhaTransf = {
+  ordem: number;
+  data: string;
+  valor: number | string;
+  direction: string;
+  ignorado?: boolean | null;
+  regra_sistema?: string | null;
+  transferencia_par_id?: string | null;
+};
+
+/**
+ * Lançamentos de transferência entre contas (migration 0040) no arquivo do
+ * Domínio: `fora` = não entram (a saída — o lançamento sai no extrato que
+ * recebeu — e as duas pontas quando as duas contas usam a mesma conta
+ * contábil); `conta` = contrapartida da entrada (a conta do banco que pagou).
+ */
+export async function contasDasTransferencias(supabase: SupabaseClient, txns: LinhaTransf[], contaBanco: string) {
+  const fora = new Set<number>();
+  const conta = new Map<number, string>();
+  const doPar = txns.filter((t) => !t.ignorado && t.regra_sistema === 'transferencia' && t.transferencia_par_id);
+  const entradas = doPar.filter((t) => t.direction === 'entrada');
+  for (const t of doPar) if (t.direction !== 'entrada') fora.add(t.ordem);
+  if (!entradas.length) return { fora, conta };
+
+  const bancoDoPar = new Map<string, { conta: string; arquivo: string }>();
+  for (const lote of emLotes(entradas.map((t) => t.transferencia_par_id!))) {
+    const { data, error } = await supabase
+      .from('transactions')
+      .select('id, statement:statements(banco_conta_contabil, arquivo_nome)')
+      .in('id', lote);
+    if (error) throw mapPgrstError(error, 'buscar a outra conta das transferências');
+    for (const p of data ?? []) {
+      const s = (Array.isArray(p.statement) ? p.statement[0] : p.statement) as
+        | { banco_conta_contabil?: string | null; arquivo_nome?: string | null }
+        | null;
+      bancoDoPar.set(p.id as string, {
+        conta: String(s?.banco_conta_contabil ?? '').trim(),
+        arquivo: String(s?.arquivo_nome ?? ''),
+      });
+    }
+  }
+
+  const semConta: LinhaTransf[] = [];
+  const arquivos = new Set<string>();
+  for (const t of entradas) {
+    const par = bancoDoPar.get(t.transferencia_par_id!);
+    if (!par?.conta) {
+      semConta.push(t);
+      if (par?.arquivo) arquivos.add(par.arquivo);
+    } else if (par.conta.replace(/\D/g, '') === contaBanco.replace(/\D/g, '')) {
+      fora.add(t.ordem); // mesma conta contábil nas duas pontas: não há o que lançar
+    } else {
+      conta.set(t.ordem, par.conta);
+    }
+  }
+  if (semConta.length) {
+    throw badRequest(
+      `${semConta.length} transferência(s) entre contas vieram de outra conta da empresa cujo extrato ainda não tem a conta contábil do banco` +
+        (arquivos.size ? ` (${[...arquivos].join(', ')})` : '') +
+        ' — puxe esse extrato para a Importação com a conta do banco antes de gerar este.',
+      { ordens: semConta.map((t) => t.ordem) },
+    );
+  }
+  return { fora, conta };
+}
+
 statementsRouter.post('/:id/export', async (req, res, next) => {
   try {
     const supabase = db(req);
@@ -871,7 +942,7 @@ statementsRouter.post('/:id/export', async (req, res, next) => {
         supabase
           .from('transactions')
           .select(
-            'ordem, data, direction, valor, conta_contabil, hist_code, descricao_raw, hist_complemento, ignorado, classificacao:classificacoes(nome)',
+            'ordem, data, direction, valor, conta_contabil, hist_code, descricao_raw, hist_complemento, ignorado, regra_sistema, transferencia_par_id, classificacao:classificacoes(nome)',
           )
           .eq('statement_id', statementId)
           .order('ordem')
@@ -879,7 +950,13 @@ statementsRouter.post('/:id/export', async (req, res, next) => {
       'buscar lançamentos',
     );
 
-    const ativos = txns.filter((t) => !t.ignorado);
+    // Transferência entre contas da empresa = UM lançamento, no extrato que
+    // recebeu: débito no banco dele, crédito no banco do extrato que pagou.
+    // A saída do outro lado não entra no arquivo.
+    const transf = await contasDasTransferencias(supabase, txns, stmt.banco_conta_contabil ?? '');
+    const ativos = txns
+      .filter((t) => !t.ignorado && !transf.fora.has(t.ordem))
+      .map((t) => (transf.conta.has(t.ordem) ? { ...t, conta_contabil: transf.conta.get(t.ordem)! } : t));
     if (!ativos.length) throw badRequest('Nenhum lançamento ativo para exportar.');
 
     const pendentes = ativos.filter(
@@ -945,7 +1022,8 @@ statementsRouter.post('/:id/export', async (req, res, next) => {
       conteudo_sha256: out.sha256,
       gerado_por: userId,
     });
-    await supabase.from('statements').update({ status: 'gerado' }).eq('id', statementId);
+    // gerou de novo: o aviso de "o sistema marcou transferência depois" já foi atendido
+    await supabase.from('statements').update({ status: 'gerado', sistema_alterou_em: null }).eq('id', statementId);
 
     // Arquivo gerado = extrato fechado: o saldo final dele vira o saldo do
     // cadastro do cliente (ponto de partida do próximo extrato). Período mais

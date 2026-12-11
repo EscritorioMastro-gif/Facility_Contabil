@@ -151,6 +151,18 @@ export function ClassificacaoHistoricoPage() {
                     </td>
                     <td className="whitespace-nowrap px-4 py-2">
                       <SeloRetiradas meses={retiradasAcima?.[s.id]} ehCliente={ehCliente} />
+                      {!ehCliente && s.sistema_alterou_em && (
+                        <span
+                          className="chip chip-amber ml-1"
+                          title={
+                            s.status === 'gerado'
+                              ? 'O sistema marcou transferência entre contas depois que o arquivo do Domínio foi gerado: gere de novo e refaça o lote.'
+                              : 'O sistema marcou transferência entre contas depois que o extrato foi puxado: confira antes de gerar.'
+                          }
+                        >
+                          {s.status === 'gerado' ? 'refazer lote' : 'sistema alterou'}
+                        </span>
+                      )}
                     </td>
                     <td className="whitespace-nowrap px-4 py-2 text-right">
                       {s.status !== 'parsing' && (

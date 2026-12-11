@@ -23,6 +23,8 @@ import {
 import { SaldoReconciliacao } from '@/features/statements/SaldoReconciliacao';
 import { ReimportarExtrato } from '@/features/statements/ReimportarExtrato';
 import { useClassificacoes } from '@/features/classificacao/api';
+import { transferenciaDoPar } from '@/features/classificacao/regraSistema';
+import { AvisoSistemaAlterou } from '@/features/classificacao/sistema';
 import { type AlvoEmMassa, BulkBar } from './BulkBar';
 import { TransactionRow } from './TransactionRow';
 import { type RowDraft, useRevisaoDraft } from './useRevisaoDraft';
@@ -91,7 +93,8 @@ export function RevisaoPage() {
       else {
         if (t.direction === 'entrada') entradas++;
         else saidas++;
-        if (d.conta_contabil.trim() && d.hist_code.trim()) {
+        // transferência entre contas: a conta é automática (ou nem entra no arquivo)
+        if (transferenciaDoPar(t) || (d.conta_contabil.trim() && d.hist_code.trim())) {
           prontos++;
           if (t.origem_preenchimento === 'conferir') conferir++;
         } else pend++;
@@ -110,7 +113,7 @@ export function RevisaoPage() {
       if (filter === 'todas') return true;
       if (filter === 'inativadas') return d.ignorado;
       if (filter === 'pendentes')
-        return !d.ignorado && !(d.conta_contabil.trim() && d.hist_code.trim());
+        return !d.ignorado && !transferenciaDoPar(t) && !(d.conta_contabil.trim() && d.hist_code.trim());
       if (filter === 'conferir') return !d.ignorado && t.origem_preenchimento === 'conferir';
       return !d.ignorado && t.direction === filter;
     });
@@ -258,6 +261,7 @@ export function RevisaoPage() {
       </PageHeader>
 
       {st.erro_msg && <p className="alert alert-error">{st.erro_msg}</p>}
+      <AvisoSistemaAlterou st={st} ehCliente={false} />
       {saveErr && <p className="alert alert-error">{saveErr}</p>}
       {stats.conferir > 0 && (
         <p className="alert alert-warn">

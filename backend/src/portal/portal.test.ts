@@ -87,6 +87,18 @@ const LANCAMENTO = {
 };
 const CLASSIF_A = { id: '0c0c0c0c-0000-4000-8000-00000000000a', client_id: EMP_A, direction: 'saida', nome: 'AGUA', ativo: true };
 const CLASSIF_X = { id: '0c0c0c0c-0000-4000-8000-00000000000b', client_id: EMP_X, direction: 'saida', nome: 'LUZ', ativo: true };
+/** "TRANSFERÊNCIA ENTRE CONTAS" da lista geral (o sistema usa; só vale com o outro lado). */
+const CLASSIF_TRANSF = {
+  id: '0c0c0c0c-0000-4000-8000-00000000000c',
+  client_id: EMP_A,
+  direction: 'saida',
+  nome: 'TRANSFERÊNCIA ENTRE CONTAS',
+  ativo: true,
+  geral: { regra_sistema: 'transferencia' },
+};
+/** Lançamento que o sistema classificou (resgate de aplicação) — o cliente não troca. */
+const TX_SISTEMA = '0f0f0f0f-0000-4000-8000-00000000000a';
+const LANC_SISTEMA = [{ id: TX_SISTEMA, regra_sistema: 'resgate', classificacao_id: '0c0c0c0c-0000-4000-8000-0000000000ff' }];
 
 const GERAL_ENERGIA = '0e0e0e0e-0000-4000-8000-000000000001';
 const GERAIS = [
@@ -142,10 +154,15 @@ function banco(op: FakeOp) {
       const ids = filtro(op, 'client_id') as string[];
       return { data: Object.values(EXTRATOS).filter((s) => ids.includes(s.client_id)), error: null };
     }
-    case 'transactions':
+    case 'transactions': {
       if (op.verb === 'insert') return { data: null, error: null };
+      const ids = filtro(op, 'id');
+      if (op.verb === 'select' && Array.isArray(ids)) {
+        return { data: LANC_SISTEMA.filter((t) => ids.includes(t.id)), error: null };
+      }
       if (op.verb === 'select' && op.single === undefined && !op.range) return { data: null, error: null, count: 0 };
       return { data: [LANCAMENTO], error: null };
+    }
     case 'classificacoes_gerais': {
       const ids = filtro(op, 'id') as string[] | undefined;
       const dono = filtro(op, 'owner_id');
@@ -160,7 +177,7 @@ function banco(op: FakeOp) {
       if (op.verb === 'insert' || op.verb === 'upsert') return { data: null, error: null };
       if (op.verb === 'delete') return { data: null, error: null };
       const id = filtro(op, 'id');
-      if (Array.isArray(id)) return { data: todas.filter((c) => id.includes(c.id)), error: null };
+      if (Array.isArray(id)) return { data: [...todas, CLASSIF_TRANSF].filter((c) => id.includes(c.id)), error: null };
       if (id) return { data: todas.find((c) => c.id === id) ?? null, error: null };
       return { data: todas.filter((c) => c.client_id === filtro(op, 'client_id')), error: null };
     }
@@ -256,6 +273,61 @@ describe('portal do cliente — extratos', () => {
     });
   });
 
+  it('lançamento classificado pelo sistema não troca (nada é gravado)', async () => {
+    const { app, rpcOps } = appCliente();
+    const res = await request(app)
+      .patch(`/statements/${ST_A}/classificacao`)
+      .send({
+        updates: [
+          { id: '0f0f0f0f-0000-4000-8000-000000000001', classificacao_id: CLASSIF_A.id },
+          { id: TX_SISTEMA, classificacao_id: CLASSIF_A.id },
+        ],
+      });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/classificado pelo sistema/);
+    expect(res.body.details).toEqual({ ids: [TX_SISTEMA] });
+    expect(rpcOps).toHaveLength(0);
+  });
+
+  it('transferência entre contas sem o outro lado: devolve a mensagem e não grava nada', async () => {
+    const msg =
+      'Não é transferência entre contas: não há uma entrada de R$ 10,00 entre 02/09 e 04/09 nas outras contas da empresa já enviadas (conta 2222).';
+    const { app, rpcOps } = appCliente(({ fn }) =>
+      fn === 'escolher_transferencia' ? { data: { ok: false, mensagem: msg }, error: null } : { data: 1, error: null },
+    );
+    const tx = '0f0f0f0f-0000-4000-8000-000000000001';
+    const res = await request(app)
+      .patch(`/statements/${ST_A}/classificacao`)
+      .send({
+        updates: [
+          { id: '0f0f0f0f-0000-4000-8000-000000000002', classificacao_id: CLASSIF_A.id },
+          { id: tx, classificacao_id: CLASSIF_TRANSF.id },
+        ],
+      });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe(msg);
+    expect(res.body.details.ids).toEqual([tx]);
+    expect(rpcOps).toEqual([{ fn: 'escolher_transferencia', args: { p_tx: tx, p_gravar: false } }]);
+  });
+
+  it('transferência entre contas com o outro lado: grava as outras e marca o par pelo sistema', async () => {
+    const { app, rpcOps } = appCliente(({ fn }) =>
+      fn === 'escolher_transferencia' ? { data: { ok: true, par: 'tx-par' }, error: null } : { data: 1, error: null },
+    );
+    const tx = '0f0f0f0f-0000-4000-8000-000000000001';
+    const outra = { id: '0f0f0f0f-0000-4000-8000-000000000002', classificacao_id: CLASSIF_A.id };
+    const res = await request(app)
+      .patch(`/statements/${ST_A}/classificacao`)
+      .send({ updates: [outra, { id: tx, classificacao_id: CLASSIF_TRANSF.id }] });
+    expect(res.status).toBe(200);
+    expect(res.body.updated).toBe(2);
+    expect(rpcOps).toEqual([
+      { fn: 'escolher_transferencia', args: { p_tx: tx, p_gravar: false } },
+      { fn: 'update_transactions_classificacao_portal', args: { p_statement: ST_A, p_updates: [outra] } },
+      { fn: 'escolher_transferencia', args: { p_tx: tx, p_gravar: true } },
+    ]);
+  });
+
   it('não classifica extrato já puxado pra Importação', async () => {
     const { app, rpcOps } = appCliente();
     const res = await request(app)
@@ -296,12 +368,14 @@ describe('portal do cliente — extratos', () => {
       warnings: [],
       transactions: [{ date: '2026-09-02', description: 'PIX', amount_cents: 1000, direction: 'saida', raw: {} }],
     });
-    const { app, ops, storageOps } = appCliente();
+    const { app, ops, storageOps, rpcOps } = appCliente();
     const res = await request(app)
       .post('/statements/classificar')
       .field('client_id', EMP_A)
       .attach('file', Buffer.from('<OFX></OFX>'), 'set.ofx');
     expect(res.status).toBe(201);
+    // aplicação/resgate/rendimento e transferência entre contas: o sistema classifica logo depois de gravar
+    expect(rpcOps).toContainEqual({ fn: 'classificar_pelo_sistema', args: { p_statement: 'st-novo' } });
 
     const insert = ops.find((o) => o.table === 'statements' && o.verb === 'insert')!.payload as Record<string, unknown>;
     expect(insert).toMatchObject({

@@ -864,6 +864,75 @@ describe('POST /statements/:id/export', () => {
     expect(storageOps[0]).toMatchObject({ bucket: 'exports', action: 'upload' });
   });
 
+  describe('transferência entre contas (um lançamento só)', () => {
+    const linha = (o: Record<string, unknown>) => ({
+      data: '2026-07-10',
+      hist_code: '186',
+      descricao_raw: 'PIX',
+      hist_complemento: '',
+      ignorado: false,
+      regra_sistema: null,
+      transferencia_par_id: null,
+      conta_contabil: '272',
+      ...o,
+    });
+    const doExtrato = [
+      linha({ ordem: 0, direction: 'saida', valor: '50.00' }),
+      // entrou vindo da outra conta: D banco deste extrato / C banco do outro
+      linha({ ordem: 1, direction: 'entrada', valor: '500.00', conta_contabil: null, regra_sistema: 'transferencia', transferencia_par_id: 'par-1' }),
+      // saiu para a outra conta: o lançamento sai no extrato de lá
+      linha({ ordem: 2, direction: 'saida', valor: '300.00', conta_contabil: null, regra_sistema: 'transferencia', transferencia_par_id: 'par-2' }),
+    ];
+    const comPar = (bancoDoOutro: string | null) =>
+      handlerFor({
+        'statements.select': () => stmtRow,
+        'transactions.select': (op) =>
+          op.filters.some(([c]) => c === 'statement_id')
+            ? doExtrato
+            : [{ id: 'par-1', statement: { banco_conta_contabil: bancoDoOutro, arquivo_nome: 'c6-julho.ofx' } }],
+        'export_files.insert': () => null,
+        'statements.update': () => ({ id: 's1', status: 'gerado' }),
+      });
+
+    it('a entrada sai contra o banco do extrato que pagou; a saída não entra', async () => {
+      const { app, ops } = appWith(comPar('10009'));
+      const res = await request(app).post('/statements/s1/export');
+      expect(res.status).toBe(200);
+      const regs03 = Buffer.from(res.text, 'latin1')
+        .toString('latin1')
+        .split('\r\n')
+        .filter((l) => l.startsWith('03'));
+      expect(regs03).toHaveLength(2);
+      const partidas = regs03.map((l) => l.slice(9, 23));
+      expect(partidas).toContain('0000272' + '0010002'); // saída comum: D despesa / C banco
+      expect(partidas).toContain('0010002' + '0010009'); // transferência: D este banco / C o outro
+      // gerar de novo limpa o aviso de "o sistema mexeu depois"
+      expect(
+        ops.some(
+          (o) =>
+            o.table === 'statements' &&
+            o.verb === 'update' &&
+            (o.payload as { sistema_alterou_em?: unknown }).sistema_alterou_em === null,
+        ),
+      ).toBe(true);
+    });
+
+    it('400 quando o extrato da outra conta ainda não tem a conta do banco', async () => {
+      const { app } = appWith(comPar(null));
+      const res = await request(app).post('/statements/s1/export');
+      expect(res.status).toBe(400);
+      expect(res.body.error).toMatch(/c6-julho\.ofx/);
+      expect(res.body.details.ordens).toEqual([1]);
+    });
+
+    it('as duas contas na mesma conta contábil: a transferência não gera lançamento', async () => {
+      const { app } = appWith(comPar('10002'));
+      const res = await request(app).post('/statements/s1/export');
+      expect(res.status).toBe(200);
+      expect(res.text.split('\r\n').filter((l) => l.startsWith('03'))).toHaveLength(1);
+    });
+  });
+
   it('400 quando há lançamento sem conta/histórico', async () => {
     const { app } = appWith(
       handlerFor({

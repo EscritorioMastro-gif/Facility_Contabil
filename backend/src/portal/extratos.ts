@@ -31,6 +31,7 @@ import {
   sugestoesDoExtrato,
   tipoPorNome,
 } from '../statements/router.js';
+import { gravarTransferencias, separarEscolhasDoCliente } from '../classificacoes/sistema.js';
 import { empresasDoLogin, exigirEmpresa } from './acesso.js';
 import { paraAprovacao, paraExtrato, paraLancamento, STMT_COLS_PORTAL, TXN_COLS_PORTAL } from './formato.js';
 
@@ -245,19 +246,37 @@ portalExtratosRouter.patch('/:id/classificacao', async (req, res, next) => {
     // só classificação da própria empresa do extrato
     const idsClassif = [...new Set(updates.map((u) => u.classificacao_id).filter((v): v is string => !!v))];
     const validas = new Set<string>();
+    const deTransferencia = new Set<string>();
     for (const lote of emLotes(idsClassif)) {
-      const { data, error } = await admin.from('classificacoes').select('id, client_id').in('id', lote);
+      const { data, error } = await admin
+        .from('classificacoes')
+        .select('id, client_id, geral:classificacoes_gerais(regra_sistema)')
+        .in('id', lote);
       if (error) throw mapPgrstError(error, 'conferir as classificações');
-      for (const c of data ?? []) if (c.client_id === extrato.client_id) validas.add(c.id as string);
+      for (const c of data ?? []) {
+        if (c.client_id !== extrato.client_id) continue;
+        validas.add(c.id as string);
+        const geral = (Array.isArray(c.geral) ? c.geral[0] : c.geral) as { regra_sistema?: string | null } | null;
+        if (geral?.regra_sistema === 'transferencia') deTransferencia.add(c.id as string);
+      }
     }
     if (idsClassif.some((id) => !validas.has(id))) throw badRequest('Classificação inválida para essa empresa.');
 
-    const { data: affected, error } = await admin.rpc('update_transactions_classificacao_portal', {
-      p_statement: statementId,
-      p_updates: updates,
-    });
-    if (error) throw mapPgrstError(error, 'salvar as classificações');
-    if (!affected) throw notFound('Nenhum lançamento atualizado');
+    // o que o sistema classificou não troca; transferência só com o outro lado
+    const { comuns, transferencias } = await separarEscolhasDoCliente(admin, statementId, updates, deTransferencia);
+
+    let affected = 0;
+    if (comuns.length) {
+      const { data, error } = await admin.rpc('update_transactions_classificacao_portal', {
+        p_statement: statementId,
+        p_updates: comuns,
+      });
+      if (error) throw mapPgrstError(error, 'salvar as classificações');
+      affected = Number(data ?? 0);
+    }
+    await gravarTransferencias(admin, transferencias);
+    affected += transferencias.length;
+    if (!affected && comuns.length + transferencias.length) throw notFound('Nenhum lançamento atualizado');
 
     const txns = await lerLancamentos(admin, statementId, 'recarregar os lançamentos');
     res.json({ transactions: txns.map(paraLancamento), updated: affected });
