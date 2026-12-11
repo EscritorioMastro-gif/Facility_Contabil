@@ -875,9 +875,21 @@ statementsRouter.patch('/:id/transactions', async (req, res, next) => {
 
     const { data: cur } = await supabase
       .from('statements')
-      .select('client_id, saldo_inicial')
+      .select('client_id, saldo_inicial, status, origem_modulo')
       .eq('id', statementId)
       .maybeSingle();
+
+    // mês já gerado pelo Classificações ensina a conta de cada classificação (gerar sozinho):
+    // mexeu nele → os meses segurados do cliente são tentados de novo na próxima varredura
+    if (cur?.client_id && cur.status === 'gerado' && cur.origem_modulo === 'classificacao') {
+      const { error: rErr } = await supabase
+        .from('statements')
+        .update({ auto_tentado_em: null })
+        .eq('client_id', cur.client_id)
+        .eq('status', 'classificacao')
+        .not('auto_motivo', 'is', null);
+      if (rErr) logger.warn({ err: rErr }, 'falha ao reabrir os meses segurados do cliente (segue mesmo assim)');
+    }
 
     // aprende: cada lançamento classificado vira memória do cliente
     if (cur?.client_id) {

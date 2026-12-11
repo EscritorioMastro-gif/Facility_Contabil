@@ -294,6 +294,16 @@
   .seg-btn[aria-pressed='true'] .seg-count {
     @apply bg-white/20 text-white;
   }
+  /* menor, ao lado de um rótulo de campo ("Aplicar em") */
+  .seg-sm {
+    @apply gap-0.5 rounded-lg p-0.5 shadow-none;
+  }
+  .seg-sm .seg-btn {
+    @apply rounded-md px-2 py-0.5 text-[11px];
+  }
+  .seg-sm .seg-count {
+    @apply px-1 text-[10px] leading-4;
+  }
 
   /* ---------- carregando ---------- */
   .skeleton {

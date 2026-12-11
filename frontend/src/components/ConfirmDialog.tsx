@@ -6,6 +6,7 @@ export function ConfirmDialog({
   title = 'Confirmar',
   message,
   confirmLabel = 'Excluir',
+  cancelLabel = 'Cancelar',
   busyLabel = 'Excluindo…',
   danger = true,
   busy = false,
@@ -17,6 +18,8 @@ export function ConfirmDialog({
   title?: string;
   message: string;
   confirmLabel?: string;
+  /** texto do botão que desiste (ex.: "Não") */
+  cancelLabel?: string;
   /** texto do botão enquanto a ação roda */
   busyLabel?: string;
   danger?: boolean;
@@ -44,7 +47,7 @@ export function ConfirmDialog({
       {error && <p className="alert alert-error mt-3">{error}</p>}
       <div className="mt-6 flex flex-wrap justify-end gap-2">
         <button className="btn-ghost" onClick={onCancel} disabled={busy}>
-          Cancelar
+          {cancelLabel}
         </button>
         <button className={danger ? 'btn-danger' : 'btn-primary'} onClick={onConfirm} disabled={busy}>
           {busy && <Spinner />}

@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useRef } from 'react';
 import { TextoDestacado } from '@/components/BuscaHistorico';
 import type { ModoBusca } from '@/lib/buscaHistorico';
 import { formatDate, formatMoney } from '@/lib/format';
@@ -17,6 +17,7 @@ export const TransactionRow = memo(function TransactionRow({
   buscaModo = 'comeca',
   iguais = 0,
   onIguais,
+  onContaSaiu,
 }: {
   txn: Transaction;
   draft: RowDraft;
@@ -30,7 +31,10 @@ export const TransactionRow = memo(function TransactionRow({
   iguais?: number;
   /** filtra a tabela nos idênticos a este histórico (pra aplicar em lote) */
   onIguais?: (descricao: string) => void;
+  /** saiu do campo da conta depois de trocar: `antes` = a conta de quando entrou no campo */
+  onContaSaiu?: (antes: string) => void;
 }) {
+  const contaAoEntrar = useRef('');
   const ign = draft.ignorado;
   const transf = transferenciaDoPar(txn);
   const cents = Math.round(Number(txn.valor) * 100);
@@ -102,6 +106,12 @@ export const TransactionRow = memo(function TransactionRow({
             value={draft.conta_contabil}
             disabled={ign}
             onChange={(e) => onPatch({ conta_contabil: e.target.value })}
+            onFocus={() => {
+              contaAoEntrar.current = draft.conta_contabil;
+            }}
+            onBlur={() => {
+              if (draft.conta_contabil.trim() !== contaAoEntrar.current.trim()) onContaSaiu?.(contaAoEntrar.current);
+            }}
             placeholder="conta"
           />
         )}

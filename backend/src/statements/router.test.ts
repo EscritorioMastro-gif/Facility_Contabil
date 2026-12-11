@@ -1098,6 +1098,54 @@ describe('PATCH /statements/:id/transactions', () => {
     });
   });
 
+  function appComExtrato(extrato: Record<string, unknown>) {
+    const { client, ops } = makeFakeSupabase(
+      (op) => {
+        if (op.table === 'transactions')
+          return { data: [{ id: U1, ordem: 0, direction: 'saida', valor: '10.00', ignorado: false, conta_contabil: '187', descricao_raw: 'PIX' }], error: null };
+        if (op.table === 'statements' && op.verb === 'select') return { data: extrato, error: null };
+        if (op.table === 'statements') return { data: { id: 's1' }, error: null };
+        return { data: null, error: null };
+      },
+      () => ({ error: null }),
+      () => ({ data: 1, error: null }),
+    );
+    const app = express();
+    app.use(express.json());
+    app.use((req, _res, next) => {
+      req.auth = { userId: 'u1', email: 'a@b.com', token: 't' };
+      req.escritorioId = 'esc-1';
+      req.supabase = client;
+      next();
+    });
+    app.use('/statements', statementsRouter);
+    app.use(errorHandler);
+    const reabriu = () =>
+      ops.filter((o) => o.table === 'statements' && o.verb === 'update' && (o.payload as Record<string, unknown>)?.auto_tentado_em === null);
+    return { app, reabriu };
+  }
+
+  it('mexer num mês já gerado pelo Classificações faz os meses segurados do cliente serem tentados de novo', async () => {
+    const { app, reabriu } = appComExtrato({ client_id: 'c1', saldo_inicial: 0, status: 'gerado', origem_modulo: 'classificacao' });
+    const res = await request(app).patch('/statements/s1/transactions').send({ updates: [{ id: U1, conta_contabil: '187' }] });
+    expect(res.status).toBe(200);
+    expect(reabriu()).toHaveLength(1);
+    expect(reabriu()[0]!.filters).toEqual(expect.arrayContaining([['client_id', 'c1'], ['status', 'classificacao']]));
+    expect(reabriu()[0]!.notFilters).toEqual([{ col: 'auto_motivo', op: 'is', val: null }]);
+  });
+
+  it('mês ainda não gerado (ou da Importação) não reabre nada', async () => {
+    for (const extrato of [
+      { client_id: 'c1', saldo_inicial: 0, status: 'revisao', origem_modulo: 'classificacao' },
+      { client_id: 'c1', saldo_inicial: 0, status: 'gerado', origem_modulo: 'importacao' },
+    ]) {
+      const { app, reabriu } = appComExtrato(extrato);
+      const res = await request(app).patch('/statements/s1/transactions').send({ updates: [{ id: U1, conta_contabil: '187' }] });
+      expect(res.status).toBe(200);
+      expect(reabriu()).toHaveLength(0);
+    }
+  });
+
   it('400 se updates vazio', async () => {
     const { app } = appWithRpc(0, []);
     const res = await request(app).patch('/statements/s1/transactions').send({ updates: [] });

@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
 import type { ComplementoModo } from '@/lib/types';
+import { Segmented } from '@/components/ui';
 
 /** A quem o inativar se aplica: uma direção inteira ou o que a tabela está mostrando. */
 export type AlvoEmMassa = 'entrada' | 'saida' | 'busca';
@@ -9,7 +10,18 @@ export type AlvoEmMassa = 'entrada' | 'saida' | 'busca';
  * mostra por uma busca digitada ou por outra aba), 'c:<classificação>' ou
  * 'd:<sentido>:<histórico>' (histórico do extrato que se repete).
  */
-export type GrupoAplicarEm = { titulo: string; opcoes: { valor: string; rotulo: string; qtd: number }[] };
+export type GrupoAplicarEm = {
+  tipo: 'classificacao' | 'extrato';
+  dir: 'saida' | 'entrada';
+  /** qtd = ativos; pendentes = ativos ainda sem conta ou sem código de histórico */
+  opcoes: { valor: string; rotulo: string; qtd: number; pendentes: number }[];
+};
+
+/** O que a lista do "Aplicar em" traz (2026-12-11: "coloque um filtro extrato ou classificações pra trazer na lista, ou pendentes"). */
+type Lista = 'classificacao' | 'extrato' | 'pendentes';
+
+const nomeDir = (d: 'saida' | 'entrada') => (d === 'saida' ? 'Saídas' : 'Entradas');
+const nomeTipo = (t: GrupoAplicarEm['tipo']) => (t === 'classificacao' ? 'classificação' : 'histórico do extrato (repetidos)');
 
 /** O que aplicar de uma vez (campo vazio = não mexe). */
 export type CamposEmMassa = { conta?: string; hist?: string; complemento?: string };
@@ -48,7 +60,9 @@ export function BulkBar({
   onIgnore,
   aplicarEm,
   onAplicarEm,
+  onAplicarEmPendentes,
   grupos,
+  pendentes,
   contagem,
   inativados,
   complementoModo,
@@ -62,8 +76,12 @@ export function BulkBar({
   aplicarEm: string;
   /** escolheu outra opção: a página filtra a tabela por ela */
   onAplicarEm: (valor: string) => void;
+  /** escolheu na lista "Pendentes": a página abre a aba Pendentes */
+  onAplicarEmPendentes: (valor: string) => void;
   /** classificações e históricos repetidos, por sentido */
   grupos: GrupoAplicarEm[];
+  /** ativos ainda sem conta ou sem código de histórico, no extrato todo */
+  pendentes: number;
   /** lançamentos ativos: todas as saídas, todas as entradas e os que a tabela mostra ('busca') */
   contagem: Record<AlvoEmMassa, number>;
   inativados: number;
@@ -78,6 +96,25 @@ export function BulkBar({
 
   const qtd = contagem.busca;
   const porDirecao = aplicarEm === 'saida' || aplicarEm === 'entrada';
+
+  // a lista: classificações (extrato do Classificações), históricos do extrato ou só o que está pendente
+  const temClassificacao = grupos.some((g) => g.tipo === 'classificacao' && g.opcoes.length > 0);
+  const [listaEscolhida, setListaEscolhida] = useState<Lista | null>(null);
+  const lista: Lista = listaEscolhida ?? (temClassificacao ? 'classificacao' : 'extrato');
+  const gruposDaLista = grupos
+    .filter((g) => lista === 'pendentes' || g.tipo === lista)
+    .map((g) => ({
+      titulo: lista === 'pendentes' ? `${nomeDir(g.dir)} pendentes por ${nomeTipo(g.tipo)}` : `${nomeDir(g.dir)} por ${nomeTipo(g.tipo)}`,
+      opcoes:
+        lista === 'pendentes'
+          ? g.opcoes.filter((o) => o.pendentes > 0).map((o) => ({ ...o, qtd: o.pendentes }))
+          : g.opcoes,
+    }))
+    .filter((g) => g.opcoes.length > 0);
+  const fixas = lista === 'pendentes' ? ['pendentes'] : ['saida', 'entrada'];
+  const naLista = fixas.includes(aplicarEm) || gruposDaLista.some((g) => g.opcoes.some((o) => o.valor === aplicarEm));
+  const valorNaTela = naLista ? aplicarEm : 'busca';
+  const escolher = (v: string) => (lista === 'pendentes' ? onAplicarEmPendentes(v) : onAplicarEm(v));
   const semAlvo = qtd === 0;
   const algumCampo = !!(conta.trim() || hist.trim() || complemento.trim());
   const complementoSomeNoArquivo = !!complemento.trim() && !MODO_USA_COMPLEMENTO[complementoModo];
@@ -103,21 +140,43 @@ export function BulkBar({
         }}
       >
         <div className="flex min-w-0 flex-col sm:col-span-2 lg:col-span-1">
-          <label className="field-label" htmlFor={`${id}-alvo`}>
-            Aplicar em
-          </label>
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+            <label className="field-label" htmlFor={`${id}-alvo`}>
+              Aplicar em
+            </label>
+            <Segmented
+              label="O que a lista do Aplicar em traz"
+              className="seg-sm mb-1.5"
+              value={lista}
+              onChange={(l) => {
+                setListaEscolhida(l);
+                if (l === 'pendentes') onAplicarEmPendentes('pendentes');
+              }}
+              options={[
+                ...(temClassificacao
+                  ? [{ value: 'classificacao' as Lista, label: 'Classificação', title: 'A lista traz as classificações do cliente' }]
+                  : []),
+                { value: 'extrato' as Lista, label: 'Extrato', title: 'A lista traz os históricos do extrato que se repetem' },
+                { value: 'pendentes' as Lista, label: 'Pendentes', count: pendentes, title: 'A lista traz só o que ainda está sem conta' },
+              ]}
+            />
+          </div>
           <select
             id={`${id}-alvo`}
             className="input h-10"
-            value={aplicarEm}
-            onChange={(e) => onAplicarEm(e.target.value)}
+            value={valorNaTela}
+            onChange={(e) => escolher(e.target.value)}
           >
-            {aplicarEm === 'busca' && <option value="busca">os que a tabela mostra ({qtd})</option>}
-            <option value="saida">todas as saídas ({contagem.saida})</option>
-            <option value="entrada">todas as entradas ({contagem.entrada})</option>
-            {grupos
-              .filter((g) => g.opcoes.length > 0)
-              .map((g) => (
+            {valorNaTela === 'busca' && <option value="busca">os que a tabela mostra ({qtd})</option>}
+            {lista === 'pendentes' ? (
+              <option value="pendentes">todos os pendentes ({pendentes})</option>
+            ) : (
+              <>
+                <option value="saida">todas as saídas ({contagem.saida})</option>
+                <option value="entrada">todas as entradas ({contagem.entrada})</option>
+              </>
+            )}
+            {gruposDaLista.map((g) => (
                 <optgroup key={g.titulo} label={g.titulo}>
                   {g.opcoes.map((o) => (
                     <option key={o.valor} value={o.valor}>

@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { BuscaHistorico, ResultadoBusca } from '@/components/BuscaHistorico';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { Modal } from '@/components/Modal';
 import { Paginacao, usePaginacao } from '@/components/Paginacao';
 import { TabelaRolavel } from '@/components/TabelaRolavel';
-import { IconDownload, IconSalvar, IconSetaEsquerda, Spinner } from '@/components/icons';
+import { IconAlerta, IconDownload, IconSalvar, IconSetaEsquerda, Spinner } from '@/components/icons';
 import { BarraAcoes, BarraProgresso, Carregando, ErroCarregar, Etapas, Kbd, Metrica, PageHeader, Segmented, Vazio } from '@/components/ui';
 import { ETAPAS_IMPORTACAO } from '@/lib/etapas';
 import { useToast } from '@/lib/toast';
@@ -29,6 +30,36 @@ import { type RowDraft, useRevisaoDraft } from './useRevisaoDraft';
 
 type Filter = 'todas' | 'entrada' | 'saida' | 'pendentes' | 'conferir' | 'inativadas';
 
+/**
+ * Uma conta por classificação (2026-12-11: "não deixar gravar outra conta depois que defini a 362; se eu
+ * quiser trocar, aparecer mensagem: classificação já tem conta 362, tem certeza? a partir de agora isso muda
+ * todas — SIM ou NÃO"). TrocaDeConta = a pergunta antes de trocar; Dividida = classificação que já está com
+ * mais de uma conta no extrato (escolher a que vale antes de salvar / gerar).
+ */
+type TrocaDeConta = {
+  nova: string;
+  itens: { nome: string; antigas: string[] }[];
+  onSim: () => void;
+  onNao: () => void;
+};
+type Dividida = { classifId: string; nome: string; contas: { conta: string; n: number }[] };
+
+function textoDaTroca(t: TrocaDeConta): string {
+  const depois = `neste extrato e, depois de gerado, nos próximos meses`;
+  if (t.itens.length === 1) {
+    const [i] = t.itens;
+    return (
+      `A classificação ${i!.nome} já tem ${i!.antigas.length > 1 ? 'as contas' : 'a conta'} ${i!.antigas.join(' e ')}. ` +
+      `Tem certeza que deseja trocar para ${t.nova}? ` +
+      `A partir de agora todos os lançamentos de ${i!.nome} vão para a conta ${t.nova} — ${depois}.`
+    );
+  }
+  return (
+    `As classificações ${t.itens.map((i) => `${i.nome} (${i.antigas.join(' e ')})`).join(', ')} já têm conta. ` +
+    `Tem certeza que deseja trocar para ${t.nova}? A partir de agora todos os lançamentos delas vão para a conta ${t.nova} — ${depois}.`
+  );
+}
+
 export function RevisaoPage() {
   const { id = '' } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -38,6 +69,8 @@ export function RevisaoPage() {
   const gerar = useGenerateDominio(id);
   const [filter, setFilter] = useState<Filter>('saida');
   const [confirmSair, setConfirmSair] = useState(false);
+  const [troca, setTroca] = useState<TrocaDeConta | null>(null);
+  const [dividida, setDividida] = useState<Dividida | null>(null);
   const toast = useToast();
 
   const transactions = useMemo(() => data?.transactions ?? [], [data]);
@@ -153,36 +186,50 @@ export function RevisaoPage() {
   // massa junto com os outros filtros de entrada e saída"): cada classificação e cada histórico do extrato
   // que se repete, separados por saída / entrada. A contagem é dos ativos.
   const opcoesAplicarEm = useMemo(() => {
-    const ativosPorClassif = new Map<string, number>();
-    const historicos = new Map<string, { texto: string; dir: 'entrada' | 'saida'; total: number; ativos: number }>();
+    const porClassif = new Map<string, { qtd: number; pendentes: number }>();
+    const historicos = new Map<string, { texto: string; dir: 'entrada' | 'saida'; total: number; qtd: number; pendentes: number }>();
     for (const t of transactions) {
-      const ativo = !get(t.id).ignorado;
-      if (t.classificacao_id && ativo) ativosPorClassif.set(t.classificacao_id, (ativosPorClassif.get(t.classificacao_id) ?? 0) + 1);
+      const d = get(t.id);
+      const ativo = !d.ignorado;
+      const pendente = ativo && !transferenciaDoPar(t) && !(d.conta_contabil.trim() && d.hist_code.trim());
+      if (t.classificacao_id && ativo) {
+        const c = porClassif.get(t.classificacao_id) ?? { qtd: 0, pendentes: 0 };
+        c.qtd += 1;
+        if (pendente) c.pendentes += 1;
+        porClassif.set(t.classificacao_id, c);
+      }
       const k = normalizarBusca(t.descricao_raw);
       if (!k) continue;
       const dir = t.direction === 'entrada' ? 'entrada' : 'saida';
-      const h = historicos.get(`d:${dir}:${k}`) ?? { texto: t.descricao_raw ?? '', dir, total: 0, ativos: 0 };
+      const h = historicos.get(`d:${dir}:${k}`) ?? { texto: t.descricao_raw ?? '', dir, total: 0, qtd: 0, pendentes: 0 };
       h.total += 1;
-      if (ativo) h.ativos += 1;
+      if (ativo) h.qtd += 1;
+      if (pendente) h.pendentes += 1;
       historicos.set(`d:${dir}:${k}`, h);
     }
     const repetidos = new Map([...historicos].filter(([, h]) => h.total >= 2));
     const curto = (s: string) => (s.length > 70 ? `${s.slice(0, 69)}…` : s);
     const grupos: GrupoAplicarEm[] = [];
     for (const dir of ['saida', 'entrada'] as const) {
-      const nomeDir = dir === 'saida' ? 'Saídas' : 'Entradas';
       grupos.push({
-        titulo: `${nomeDir} por classificação`,
+        tipo: 'classificacao',
+        dir,
         opcoes: classifsDoExtrato
           .filter((c) => (c.direction === 'entrada' ? 'entrada' : 'saida') === dir)
-          .map((c) => ({ valor: `c:${c.id}`, rotulo: curto(c.nome), qtd: ativosPorClassif.get(c.id) ?? 0 })),
+          .map((c) => ({
+            valor: `c:${c.id}`,
+            rotulo: curto(c.nome),
+            qtd: porClassif.get(c.id)?.qtd ?? 0,
+            pendentes: porClassif.get(c.id)?.pendentes ?? 0,
+          })),
       });
       grupos.push({
-        titulo: `${nomeDir} por histórico do extrato (repetidos)`,
+        tipo: 'extrato',
+        dir,
         opcoes: [...repetidos]
           .filter(([, h]) => h.dir === dir)
           .sort(([, a], [, b]) => a.texto.localeCompare(b.texto, 'pt-BR'))
-          .map(([valor, h]) => ({ valor, rotulo: curto(h.texto), qtd: h.ativos })),
+          .map(([valor, h]) => ({ valor, rotulo: curto(h.texto), qtd: h.qtd, pendentes: h.pendentes })),
       });
     }
     return { grupos, repetidos };
@@ -205,14 +252,20 @@ export function RevisaoPage() {
   // o "Aplicar em" mostra sempre o que a tabela está mostrando
   const direcaoDaAba = filter === 'entrada' || filter === 'saida' ? filter : null;
   const historicoEscolhido =
-    busca.ativa && busca.modo === 'igual' && direcaoDaAba ? `d:${direcaoDaAba}:${busca.termo}` : '';
+    busca.ativa && busca.modo === 'igual'
+      ? (direcaoDaAba ? [direcaoDaAba] : (['saida', 'entrada'] as const))
+          .map((d) => `d:${d}:${busca.termo}`)
+          .find((v) => opcoesAplicarEm.repetidos.has(v))
+      : undefined;
   const aplicarEm = classifEscolhida
     ? `c:${classifEscolhida.id}`
-    : historicoEscolhido && opcoesAplicarEm.repetidos.has(historicoEscolhido)
+    : historicoEscolhido
       ? historicoEscolhido
       : !busca.ativa && direcaoDaAba
         ? direcaoDaAba
-        : 'busca';
+        : !busca.ativa && filter === 'pendentes'
+          ? 'pendentes'
+          : 'busca';
 
   const pag = usePaginacao(
     shown,
@@ -241,10 +294,33 @@ export function RevisaoPage() {
    * a ação mudou, nas linhas que ela mudou.
    */
   function emMassa(linhas: Transaction[], patch: Partial<RowDraft>, texto: string) {
-    if (!linhas.length) return;
-    const campos = Object.keys(patch) as (keyof RowDraft)[];
-    const antes = new Map(linhas.map((t) => [t.id, get(t.id)]));
-    patchMany((t) => antes.has(t.id), patch);
+    emPassos([{ linhas, patch }], texto);
+  }
+
+  /**
+   * Vários passos de uma vez (ex.: o lote + o resto da classificação que trocou de conta), com um "desfazer"
+   * só. `antesFixo`: o valor de antes de uma linha que a tela já mudou (a conta digitada na linha).
+   */
+  function emPassos(
+    passos: { linhas: Transaction[]; patch: Partial<RowDraft> }[],
+    texto: string,
+    antesFixo: Map<string, Partial<RowDraft>> = new Map(),
+  ) {
+    const comLinhas = passos.filter((p) => p.linhas.length);
+    if (!comLinhas.length) return;
+    const antes = new Map<string, Partial<Record<keyof RowDraft, unknown>>>();
+    for (const p of comLinhas) {
+      for (const t of p.linhas) {
+        const d = { ...get(t.id), ...antesFixo.get(t.id) };
+        const a = antes.get(t.id) ?? {};
+        for (const c of Object.keys(p.patch) as (keyof RowDraft)[]) if (!(c in a)) a[c] = d[c];
+        antes.set(t.id, a);
+      }
+    }
+    for (const p of comLinhas) {
+      const ids = new Set(p.linhas.map((t) => t.id));
+      patchMany((t) => ids.has(t.id), p.patch);
+    }
     toast({
       texto,
       detalhe: 'Confira na tabela e salve para gravar.',
@@ -252,19 +328,99 @@ export function RevisaoPage() {
       acao: {
         label: 'Desfazer',
         onClick: () => {
-          for (const [idLinha, d] of antes) {
-            patchRow(idLinha, Object.fromEntries(campos.map((c) => [c, d[c]])) as Partial<RowDraft>);
-          }
+          for (const [idLinha, a] of antes) patchRow(idLinha, a as Partial<RowDraft>);
         },
       },
     });
   }
 
+  const nomeDaClassificacao = (id: string) => classificacaoPorId.get(id) ?? 'classificação sem nome';
+
+  /** Lançamentos ativos de uma classificação que levam conta (transferência com par fica de fora). */
+  const linhasDaClassificacao = (id: string) =>
+    transactions.filter((t) => t.classificacao_id === id && !transferenciaDoPar(t) && !get(t.id).ignorado);
+
+  /** Contas (e quantos lançamentos em cada) de uma classificação, como está na tela. */
+  function contasDaClassificacao(id: string, exceto?: string): Map<string, number> {
+    const m = new Map<string, number>();
+    for (const t of linhasDaClassificacao(id)) {
+      if (t.id === exceto) continue;
+      const c = get(t.id).conta_contabil.trim();
+      if (c) m.set(c, (m.get(c) ?? 0) + 1);
+    }
+    return m;
+  }
+
+  /** A primeira classificação (pelo nome) que está com mais de uma conta no extrato. */
+  function classificacaoDividida(): Dividida | null {
+    const ids = [...new Set(transactions.map((t) => t.classificacao_id).filter((c): c is string => !!c))];
+    const divididas = ids
+      .map((id) => ({ classifId: id, nome: nomeDaClassificacao(id), contas: contasDaClassificacao(id) }))
+      .filter((d) => d.contas.size > 1)
+      .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+    const d = divididas[0];
+    if (!d) return null;
+    return { ...d, contas: [...d.contas].map(([conta, n]) => ({ conta, n })).sort((a, b) => b.n - a.n) };
+  }
+
+  /** Saiu do campo da conta de uma linha: a classificação já tinha outra conta → pergunta (Sim troca todas, Não volta). */
+  function conferirContaDaLinha(txn: Transaction, antes: string) {
+    const nova = get(txn.id).conta_contabil.trim();
+    const id = txn.classificacao_id;
+    if (!id || !nova || transferenciaDoPar(txn) || get(txn.id).ignorado) return;
+    const antigas = contasDaClassificacao(id, txn.id);
+    if (antes.trim()) antigas.set(antes.trim(), (antigas.get(antes.trim()) ?? 0) + 1);
+    antigas.delete(nova);
+    if (!antigas.size) return;
+    const nome = nomeDaClassificacao(id);
+    setTroca({
+      nova,
+      itens: [{ nome, antigas: [...antigas.keys()] }],
+      onSim: () => {
+        const linhas = linhasDaClassificacao(id);
+        emPassos([{ linhas, patch: { conta_contabil: nova } }], `${nome}: ${qtdLancamentos(linhas.length)} na conta ${nova}`, new Map([[txn.id, { conta_contabil: antes }]]));
+      },
+      onNao: () => patchRow(txn.id, { conta_contabil: antes }),
+    });
+  }
+
+  /** A classificação dividida: a conta escolhida vale para todos os lançamentos dela. */
+  function usarContaNaClassificacao(d: Dividida, conta: string) {
+    const linhas = linhasDaClassificacao(d.classifId);
+    emPassos([{ linhas, patch: { conta_contabil: conta } }], `${d.nome}: ${qtdLancamentos(linhas.length)} na conta ${conta}`);
+    setDividida(null);
+  }
+
   const qtdLancamentos = (n: number) => `${n} ${n === 1 ? 'lançamento' : 'lançamentos'}`;
 
-  /** Conta, cód. histórico e complemento de uma vez, no que a tabela mostra; o que veio vazio não muda. */
+  /**
+   * Conta, cód. histórico e complemento de uma vez, no que a tabela mostra; o que veio vazio não muda.
+   * Conta nova numa classificação que já tem outra conta → pergunta; Sim leva a classificação inteira.
+   */
   function applyCampos(c: CamposEmMassa) {
     const linhas = linhasDoAlvo('busca');
+    const conta = c.conta?.trim();
+    const classifs = [...new Set(linhas.filter((t) => t.classificacao_id && !transferenciaDoPar(t)).map((t) => t.classificacao_id!))];
+    const comOutraConta = conta
+      ? classifs.flatMap((id) => {
+          const m = contasDaClassificacao(id);
+          m.delete(conta);
+          return m.size ? [{ id, nome: nomeDaClassificacao(id), antigas: [...m.keys()] }] : [];
+        })
+      : [];
+    if (conta && comOutraConta.length) {
+      setTroca({
+        nova: conta,
+        itens: comOutraConta,
+        onSim: () => aplicarCampos(linhas, c, comOutraConta.map((x) => x.id)),
+        onNao: () => {},
+      });
+      return;
+    }
+    aplicarCampos(linhas, c, []);
+  }
+
+  function aplicarCampos(linhas: Transaction[], c: CamposEmMassa, classifsInteiras: string[]) {
     const patch: Partial<RowDraft> = {
       ...(c.conta ? { conta_contabil: c.conta } : {}),
       ...(c.hist ? { hist_code: c.hist } : {}),
@@ -275,12 +431,26 @@ export function RevisaoPage() {
       c.hist && `cód. histórico ${c.hist}`,
       c.complemento && `complemento “${c.complemento}”`,
     ].filter(Boolean);
-    emMassa(linhas, patch, `Aplicado em ${qtdLancamentos(linhas.length)}: ${oQue.join(' · ')}`);
+    const inteiras = classifsInteiras.flatMap((id) => linhasDaClassificacao(id));
+    emPassos(
+      [
+        { linhas, patch },
+        { linhas: inteiras, patch: { conta_contabil: c.conta } },
+      ],
+      `Aplicado em ${qtdLancamentos(linhas.length)}: ${oQue.join(' · ')}` +
+        (classifsInteiras.length
+          ? ` — e ${classifsInteiras.length === 1 ? 'a classificação inteira' : 'as classificações inteiras'} na conta ${c.conta}`
+          : ''),
+    );
   }
 
-  /** Escolheu no "Aplicar em": filtra a tabela por aquilo e abre a aba do sentido dele. */
-  function escolherAplicarEm(valor: string) {
-    if (valor === 'saida' || valor === 'entrada') {
+  /** Escolheu no "Aplicar em": filtra a tabela por aquilo e abre a aba do sentido dele (ou a de Pendentes). */
+  function escolherAplicarEm(valor: string, pendentes = false) {
+    if (valor === 'pendentes') {
+      setClassifFiltro('');
+      busca.setTexto('');
+      setFilter('pendentes');
+    } else if (valor === 'saida' || valor === 'entrada') {
       setClassifFiltro('');
       busca.setTexto('');
       setFilter(valor);
@@ -289,13 +459,13 @@ export function RevisaoPage() {
       if (!c) return;
       busca.setTexto('');
       setClassifFiltro(c.id);
-      setFilter(c.direction === 'entrada' ? 'entrada' : 'saida');
+      setFilter(pendentes ? 'pendentes' : c.direction === 'entrada' ? 'entrada' : 'saida');
     } else if (valor.startsWith('d:')) {
       const h = opcoesAplicarEm.repetidos.get(valor);
       if (!h) return;
       setClassifFiltro('');
       buscarIguais(h.texto);
-      setFilter(h.dir);
+      setFilter(pendentes ? 'pendentes' : h.dir);
     }
   }
   function bulkIgnore(alvo: AlvoEmMassa | 'reativar') {
@@ -309,7 +479,9 @@ export function RevisaoPage() {
   }
 
   function onSave() {
-    if (!isDirty || save.isPending) return;
+    if (!isDirty || save.isPending || troca) return;
+    const div = classificacaoDividida();
+    if (div) return setDividida(div);
     const n = changes.length;
     save.mutate(changes, {
       onSuccess: () =>
@@ -318,6 +490,9 @@ export function RevisaoPage() {
   }
 
   function gerarArquivo() {
+    if (troca) return;
+    const div = classificacaoDividida();
+    if (div) return setDividida(div);
     gerar.mutate(undefined, {
       onSuccess: (r) =>
         toast({
@@ -419,8 +594,10 @@ export function RevisaoPage() {
         onApply={applyCampos}
         onIgnore={bulkIgnore}
         aplicarEm={aplicarEm}
-        onAplicarEm={escolherAplicarEm}
+        onAplicarEm={(v) => escolherAplicarEm(v)}
+        onAplicarEmPendentes={(v) => escolherAplicarEm(v, true)}
         grupos={opcoesAplicarEm.grupos}
+        pendentes={stats.pend}
         contagem={{ saida: stats.saidas, entrada: stats.entradas, busca: encontradosAtivos }}
         inativados={stats.inut}
         complementoModo={complementoModo}
@@ -507,6 +684,7 @@ export function RevisaoPage() {
                 buscaModo={busca.modo}
                 iguais={iguaisPorHistorico.get(normalizarBusca(txn.descricao_raw)) ?? 0}
                 onIguais={filtrarIguais}
+                onContaSaiu={(antes) => conferirContaDaLinha(txn, antes)}
               />
             ))}
           </tbody>
@@ -602,6 +780,56 @@ export function RevisaoPage() {
               : 'Gerar arquivo Domínio'}
         </button>
       </BarraAcoes>
+
+      <ConfirmDialog
+        open={!!troca}
+        title="Trocar a conta da classificação?"
+        message={troca ? textoDaTroca(troca) : ''}
+        confirmLabel="Sim"
+        cancelLabel="Não"
+        danger={false}
+        onConfirm={() => {
+          troca?.onSim();
+          setTroca(null);
+        }}
+        onCancel={() => {
+          troca?.onNao();
+          setTroca(null);
+        }}
+      />
+
+      <Modal
+        open={!!dividida}
+        onClose={() => setDividida(null)}
+        title="Uma classificação, uma conta"
+        icone={
+          <span className="grid h-10 w-10 place-items-center rounded-xl bg-amber-50 text-amber-600 ring-1 ring-amber-200">
+            <IconAlerta className="h-5 w-5" />
+          </span>
+        }
+      >
+        {dividida && (
+          <>
+            <p className="text-sm leading-relaxed text-slate-600">
+              A classificação <b className="font-semibold text-slate-800">{dividida.nome}</b> está com{' '}
+              {dividida.contas.length} contas neste extrato:{' '}
+              {dividida.contas.map((c) => `${c.conta} (${qtdLancamentos(c.n)})`).join(', ')}. Cada classificação vai para
+              uma conta só — escolha a que vale para todos os lançamentos dela, neste extrato e, depois de gerado, nos
+              próximos meses.
+            </p>
+            <div className="mt-6 flex flex-wrap justify-end gap-2">
+              <button className="btn-ghost" onClick={() => setDividida(null)}>
+                Cancelar
+              </button>
+              {dividida.contas.map((c) => (
+                <button key={c.conta} className="btn-primary" onClick={() => usarContaNaClassificacao(dividida, c.conta)}>
+                  Usar {c.conta} em todos
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+      </Modal>
 
       <ConfirmDialog
         open={confirmSair}

@@ -17,8 +17,12 @@
  *     segura;
  *   - classificação que nunca foi gerada com conta → segura.
  * Segurou = o extrato fica onde está, com o motivo (statements.auto_motivo),
- * que o Painel do mês mostra; o escritório puxa à mão, põe a conta, gera — e
- * no mês seguinte a classificação já tem conta.
+ * que o Painel do mês mostra, e com as contas que o sistema já sabe gravadas
+ * nos lançamentos (2026-12-11: antes o segurado ia para a Importação todo em
+ * branco); os lançamentos das classificações que faltam ficam sem conta. O
+ * escritório puxa à mão, põe a conta só nos pendentes, gera — e no mês
+ * seguinte a classificação já tem conta. Salvar lançamentos num extrato já
+ * gerado do cliente faz o segurado ser tentado de novo (statements/router.ts).
  *
  * O resto do cabeçalho é o da última vez do mesmo cliente (de preferência da
  * mesma conta bancária): conta do banco, códigos de histórico, lote e o modo
@@ -153,8 +157,14 @@ export function motivoDasFaltas(faltam: Falta[]): string {
         .join(', ')}`,
     );
   }
-  return `${partes.join('. ')}. Puxe para a Importação e ponha a conta: nos próximos meses vai sozinho.`.slice(0, 1000);
+  return `${partes.join('. ')}. ${FECHO_MOTIVO}`.slice(0, 1000);
 }
+
+/** Fim do motivo: as outras classificações já estão com a conta nos lançamentos. */
+export const FECHO_MOTIVO =
+  'Puxe para a Importação: as outras classificações já vêm com a conta — ponha só a destas, e nos próximos meses vai sozinho.';
+/** Fim do motivo de antes de 2026-12-11, quando o segurado não guardava conta nenhuma: tenta de novo, para preencher. */
+const FECHO_ANTIGO = 'Puxe para a Importação e ponha a conta: nos próximos meses vai sozinho.';
 
 // --------------------------------------------------------------------------- #
 // cabeçalho (conta do banco etc.) pela última vez do cliente (pura)
@@ -260,6 +270,8 @@ export function jaTentouSemMudanca(x: ExtratoAuto, ultimoArquivoDoEscritorio: st
   if (!x.auto_tentado_em) return false;
   // segurado por uma regra que saiu (ordem dos meses / saldo): tenta de novo
   if (REGRAS_QUE_SAIRAM.some((r) => (x.auto_motivo ?? '').startsWith(r))) return false;
+  // segurado antes de guardar as contas conhecidas: tenta de novo, para preencher
+  if ((x.auto_motivo ?? '').includes(FECHO_ANTIGO)) return false;
   const mudancas = [x.aprovado_em, x.classificacao_alterada_em, x.sistema_alterou_em, ultimoArquivoDoEscritorio].filter(
     (v): v is string => !!v,
   );
@@ -274,6 +286,9 @@ const COLS_EXTRATO =
   'id, client_id, period_start, period_end, created_at, status, conta_chave, banco_conta_contabil, hist_code_entrada, hist_code_saida, lote_numero, complemento_modo, aprovado_em, aprovado_pendentes, classificacao_alterada_em, sistema_alterou_em, auto_tentado_em, auto_motivo';
 const COLS_LINHA =
   'id, ordem, data, valor, direction, classificacao_id, conta_contabil, hist_code, ignorado, regra_sistema, transferencia_par_id';
+
+/** Ids por pedido no `.in()` (a lista vai na URL). */
+const IDS_POR_PEDIDO = 100;
 
 export type ResultadoVarredura = { gerados: string[]; segurados: string[] };
 
@@ -317,6 +332,52 @@ async function lerHistorico(admin: SupabaseClient, escritorioId: string, clientI
   );
 }
 
+/**
+ * Extrato segurado: grava já as contas que o sistema sabe (pela classificação)
+ * e tira a conta dos lançamentos das classificações que faltam — puxado para a
+ * Importação, só esses ficam pendentes. Não segura nada por erro aqui: o motivo
+ * continua valendo e a tela abre como antes.
+ */
+export async function preencherConhecidas(
+  admin: SupabaseClient,
+  escritorioId: string,
+  statementId: string,
+  ativos: LinhaAuto[],
+  contas: Map<string, string>,
+  hist: { entrada: string; saida: string },
+): Promise<void> {
+  try {
+    const gravar = ativos.filter((l) => contas.has(l.id) && (txt(l.conta_contabil) !== contas.get(l.id) || !txt(l.hist_code)));
+    if (gravar.length) {
+      const { error } = await admin.rpc('aplicar_contas_automaticas', {
+        p_owner: escritorioId,
+        p_statement: statementId,
+        p_contas: gravar.map((l) => ({
+          id: l.id,
+          conta_contabil: contas.get(l.id),
+          hist_code: l.direction === 'entrada' ? hist.entrada : hist.saida,
+        })),
+      });
+      if (error) throw mapPgrstError(error, 'gravar as contas conhecidas');
+    }
+    // conta que não veio da classificação (memória da descrição, ou de uma classificação que o cliente trocou)
+    const limpar = ativos
+      .filter((l) => !contas.has(l.id) && !ehTransferenciaComPar(l) && txt(l.conta_contabil))
+      .map((l) => l.id);
+    for (let i = 0; i < limpar.length; i += IDS_POR_PEDIDO) {
+      const { error } = await admin
+        .from('transactions')
+        .update({ conta_contabil: null, origem_preenchimento: 'vazio' })
+        .in('id', limpar.slice(i, i + IDS_POR_PEDIDO))
+        .eq('statement_id', statementId)
+        .eq('owner_id', escritorioId);
+      if (error) throw mapPgrstError(error, 'tirar a conta das classificações que faltam');
+    }
+  } catch (e) {
+    logger.warn({ err: e, statementId }, 'geração sozinha: não deu para preencher as contas conhecidas do segurado');
+  }
+}
+
 async function tentarExtrato(
   admin: SupabaseClient,
   escritorioId: string,
@@ -337,22 +398,23 @@ async function tentarExtrato(
   const nomes = new Map((classes ?? []).map((c) => [String(c.id), String(c.nome)]));
 
   const { contas, faltam } = contasPelaClassificacao(ativos, ctx.historico, nomes);
-  if (faltam.length) {
-    await segurar(admin, escritorioId, x.id, motivoDasFaltas(faltam));
-    return 'segurado';
-  }
   const cab = cabecalhoDoExtrato(x, ctx.gerados, ctx.cliente);
-  if ('motivo' in cab) {
-    await segurar(admin, escritorioId, x.id, cab.motivo);
+  // segurou: as contas conhecidas já ficam nos lançamentos (códigos de histórico da última vez do cliente)
+  const segurarPreenchido = async (motivo: string): Promise<Resultado> => {
+    const hist =
+      'cabecalho' in cab
+        ? { entrada: cab.cabecalho.hist_code_entrada, saida: cab.cabecalho.hist_code_saida }
+        : { entrada: txt(ctx.cliente.hist_code_entrada) || '138', saida: txt(ctx.cliente.hist_code_saida) || '186' };
+    await preencherConhecidas(admin, escritorioId, x.id, ativos, contas, hist);
+    await segurar(admin, escritorioId, x.id, motivo);
     return 'segurado';
-  }
+  };
+  if (faltam.length) return segurarPreenchido(motivoDasFaltas(faltam));
+  if ('motivo' in cab) return segurarPreenchido(cab.motivo);
   try {
     await contasDasTransferencias(admin, ativos, cab.cabecalho.banco_conta_contabil);
   } catch (e) {
-    if (e instanceof HttpError) {
-      await segurar(admin, escritorioId, x.id, e.message);
-      return 'segurado';
-    }
+    if (e instanceof HttpError) return segurarPreenchido(e.message);
     throw e;
   }
 
