@@ -15,7 +15,6 @@ import {
   gerarProntos,
   jaTentouSemMudanca,
   motivoDasFaltas,
-  motivoMesParaTras,
   type ExtratoAuto,
   type HistoricoConta,
   type LinhaAuto,
@@ -139,7 +138,7 @@ const extrato = (extra: Partial<ExtratoAuto>): ExtratoAuto => ({
   complemento_modo: null,
   ...extra,
 });
-const CLIENTE = { id: 'c', saldo_inicial: 100, banco_conta_contabil: '10002', hist_code_entrada: '1', hist_code_saida: '2' };
+const CLIENTE = { id: 'c', banco_conta_contabil: '10002', hist_code_entrada: '1', hist_code_saida: '2' };
 
 describe('cabecalhoDoExtrato — conta do banco e históricos da última vez do cliente', () => {
   const itau = extrato({ id: 'g1', status: 'gerado', conta_chave: '111', banco_conta_contabil: '10005', hist_code_entrada: '50', hist_code_saida: '60', lote_numero: 3, complemento_modo: 'classificacao' });
@@ -170,17 +169,6 @@ describe('cabecalhoDoExtrato — conta do banco e históricos da última vez do 
   });
 });
 
-describe('mês que ficou para trás', () => {
-  it('já tem mês mais novo gerado → segura (o saldo do cadastro já andou)', () => {
-    const ago = extrato({ id: 'ago', period_start: '2026-08-01', period_end: '2026-08-31' });
-    const set = extrato({ id: 'set', status: 'gerado', period_start: '2026-09-01', period_end: '2026-09-21' });
-    const out = extrato({ id: 'out', status: 'gerado', period_start: '2026-10-01', period_end: '2026-10-31' });
-    expect(motivoMesParaTras(ago, [out, set])).toMatch(/^Este mês ficou para trás: o extrato de 10\/2026 deste cliente já foi gerado/);
-    expect(motivoMesParaTras(extrato({ id: 'nov' }), [out, set])).toBeNull();
-    expect(motivoMesParaTras(ago, [])).toBeNull();
-  });
-});
-
 describe('quando tentar', () => {
   it('só aprovação inteira e sem mudança depois', () => {
     expect(aprovadoInteiro(extrato({ aprovado_em: '2026-12-05T10:00:00Z', aprovado_pendentes: 0 }))).toBe(true);
@@ -196,6 +184,13 @@ describe('quando tentar', () => {
     expect(jaTentouSemMudanca({ ...x, sistema_alterou_em: '2026-12-08T00:00:00Z' }, null)).toBe(false);
     expect(jaTentouSemMudanca({ ...x, auto_tentado_em: null }, null)).toBe(false);
   });
+
+  it('segurado por regra que saiu (saldo / ordem dos meses) → tenta de novo', () => {
+    const x = extrato({ aprovado_em: '2026-12-05T10:00:00Z', auto_tentado_em: '2026-12-06T10:00:00Z' });
+    expect(jaTentouSemMudanca({ ...x, auto_motivo: 'Este mês ficou para trás: o extrato de 10/2026 deste cliente já foi gerado' }, null)).toBe(false);
+    expect(jaTentouSemMudanca({ ...x, auto_motivo: 'Esperando o extrato de 10/2026 deste cliente ser gerado' }, null)).toBe(false);
+    expect(jaTentouSemMudanca({ ...x, auto_motivo: 'Classificação ainda sem conta: X (1 lançamento)' }, null)).toBe(true);
+  });
 });
 
 // --------------------------------------------------------------------------- #
@@ -205,20 +200,20 @@ describe('quando tentar', () => {
 const ESC = 'esc-1';
 const A = 'cli-a'; // tem outubro gerado: novembro sai sozinho
 const B = 'cli-b'; // classificação nova em novembro: segura
-const C = 'cli-c'; // outubro ainda na Importação: novembro espera
+const C = 'cli-c'; // outubro ainda na Importação: novembro sai mesmo assim (sem ordem dos meses)
 const D = 'cli-d'; // aprovação com pendentes: não mexe
-const E = 'cli-e'; // agosto aprovado, mas setembro já gerado: segura
+const E = 'cli-e'; // agosto aprovado com setembro já gerado e segurado pela regra antiga: sai
 const APROVADO = { aprovado_em: '2026-12-05T10:00:00.000Z', aprovado_pendentes: 0 };
 
 function montar() {
   seq = 0;
   const tabelas: Tabelas = {
     clients: [
-      { id: A, owner_id: ESC, saldo_inicial: 1500, banco_conta_contabil: '10002', hist_code_entrada: '1', hist_code_saida: '2' },
-      { id: B, owner_id: ESC, saldo_inicial: 0, banco_conta_contabil: '10003', hist_code_entrada: '1', hist_code_saida: '2' },
-      { id: C, owner_id: ESC, saldo_inicial: 0, banco_conta_contabil: '10004', hist_code_entrada: '1', hist_code_saida: '2' },
-      { id: D, owner_id: ESC, saldo_inicial: 0, banco_conta_contabil: '10006', hist_code_entrada: '1', hist_code_saida: '2' },
-      { id: E, owner_id: ESC, saldo_inicial: 0, banco_conta_contabil: '10007', hist_code_entrada: '1', hist_code_saida: '2' },
+      { id: A, owner_id: ESC, banco_conta_contabil: '10002', hist_code_entrada: '1', hist_code_saida: '2' },
+      { id: B, owner_id: ESC, banco_conta_contabil: '10003', hist_code_entrada: '1', hist_code_saida: '2' },
+      { id: C, owner_id: ESC, banco_conta_contabil: '10004', hist_code_entrada: '1', hist_code_saida: '2' },
+      { id: D, owner_id: ESC, banco_conta_contabil: '10006', hist_code_entrada: '1', hist_code_saida: '2' },
+      { id: E, owner_id: ESC, banco_conta_contabil: '10007', hist_code_entrada: '1', hist_code_saida: '2' },
     ],
     classificacoes: [
       { id: K_ALUGUEL, nome: 'ALUGUEL' },
@@ -233,7 +228,7 @@ function montar() {
       { ...extrato({ id: 'c-nov', client_id: C, ...APROVADO }), owner_id: ESC },
       { ...extrato({ id: 'd-nov', client_id: D, aprovado_em: '2026-12-05T10:00:00.000Z', aprovado_pendentes: 2 }), owner_id: ESC },
       { ...extrato({ id: 'e-set', client_id: E, status: 'gerado', period_start: '2026-09-01', period_end: '2026-09-30', banco_conta_contabil: '10007' }), owner_id: ESC },
-      { ...extrato({ id: 'e-ago', client_id: E, period_start: '2026-08-01', period_end: '2026-08-31', ...APROVADO }), owner_id: ESC },
+      { ...extrato({ id: 'e-ago', client_id: E, period_start: '2026-08-01', period_end: '2026-08-31', ...APROVADO, auto_tentado_em: '2026-12-10T10:00:00.000Z', auto_motivo: 'Este mês ficou para trás: o extrato de 09/2026 deste cliente já foi gerado, e o saldo do cadastro já está depois dele.' }), owner_id: ESC },
     ],
     transactions: [
       { ...linha(K_ALUGUEL, 'ALUGUEL SALA'), statement_id: 'a-nov', owner_id: ESC },
@@ -286,17 +281,16 @@ describe('gerarProntos — a varredura', () => {
       const s = banco.st(p.statementId);
       s.status = 'gerado';
       banco.tabelas.export_files!.push({ owner_id: ESC, statement_id: p.statementId, gerado_em: '2026-12-06T00:00:00.000Z', automatico: !!p.automatico });
-      return { out: {} as never, saldo: {} as never, clientId: String(s.client_id) };
+      return { out: {} as never, clientId: String(s.client_id) };
     });
   });
 
-  it('gera o que tem conta, segura o resto com o motivo e espera o mês anterior', async () => {
+  it('gera o que tem conta e segura o resto com o motivo — sem saldo e sem ordem dos meses', async () => {
     const r = await gerarProntos(banco.fake.client, ESC);
-    expect(r.gerados).toEqual(['a-nov']);
-    expect(r.segurados.sort()).toEqual(['b-nov', 'c-nov', 'e-ago']);
-    expect(banco.st('e-ago')).toMatchObject({ status: 'classificacao', auto_motivo: expect.stringMatching(/^Este mês ficou para trás: o extrato de 09\/2026/) });
+    expect(r.gerados.sort()).toEqual(['a-nov', 'c-nov', 'e-ago']);
+    expect(r.segurados).toEqual(['b-nov']);
 
-    // A: cabeçalho de outubro, saldo do cadastro, conta pela classificação, arquivo marcado como automático
+    // A: cabeçalho de outubro, conta pela classificação, arquivo marcado como automático, saldo intocado
     expect(banco.st('a-nov')).toMatchObject({
       status: 'gerado',
       banco_conta_contabil: '10009',
@@ -304,9 +298,10 @@ describe('gerarProntos — a varredura', () => {
       hist_code_saida: '60',
       lote_numero: 3,
       complemento_modo: 'classificacao',
-      saldo_inicial: 1500,
       auto_motivo: null,
     });
+    expect(banco.st('a-nov')).not.toHaveProperty('saldo_inicial');
+    expect(banco.fake.ops.some((o) => o.table === 'clients' && o.verb !== 'select')).toBe(false);
     expect(gerar).toHaveBeenCalledWith(banco.fake.client, { statementId: 'a-nov', escritorioId: ESC, geradoPor: ESC, automatico: true });
     const doA = banco.tabelas.transactions!.filter((t) => t.statement_id === 'a-nov');
     expect(doA.map((t) => [t.descricao_raw, t.conta_contabil ?? null, t.hist_code ?? null])).toEqual([
@@ -320,39 +315,38 @@ describe('gerarProntos — a varredura', () => {
     expect(banco.st('b-nov').auto_tentado_em).toBeTruthy();
     expect(banco.tabelas.transactions!.filter((t) => t.statement_id === 'b-nov').every((t) => !t.conta_contabil)).toBe(true);
 
-    // C: espera outubro (sem marcar tentativa); D: aprovação com pendentes, intocado
-    expect(banco.st('c-nov')).toMatchObject({ status: 'classificacao', auto_motivo: expect.stringMatching(/^Esperando o extrato de 10\/2026/) });
-    expect(banco.st('c-nov').auto_tentado_em).toBeFalsy();
+    // C: sai mesmo com outubro ainda na Importação; E: agosto segurado pela regra antiga sai;
+    // D: aprovação com pendentes, intocado
+    expect(banco.st('c-nov')).toMatchObject({ status: 'gerado', banco_conta_contabil: '10004', auto_motivo: null });
+    expect(banco.st('e-ago')).toMatchObject({ status: 'gerado', banco_conta_contabil: '10007', auto_motivo: null });
     expect(banco.st('d-nov').auto_motivo).toBeUndefined();
-    expect(gerar).toHaveBeenCalledTimes(1);
+    expect(gerar).toHaveBeenCalledTimes(3);
 
     // o Painel mostra o motivo
     const etapa = etapaDoExtrato({ status: 'classificacao', sem_classificacao: 0, auto_motivo: banco.st('b-nov').auto_motivo } as ExtratoPainel);
     expect(etapa.texto).toMatch(/^Classificado 100% — não gerou sozinho: Classificação ainda sem conta/);
   });
 
-  it('não repete à toa; arquivo novo do cliente (conta aprendida) ou o mês anterior gerado destravam', async () => {
+  it('não repete à toa; arquivo novo do cliente (conta aprendida) destrava', async () => {
     await gerarProntos(banco.fake.client, ESC);
     const leuLinhas = (id: string) =>
       banco.fake.ops.filter((o) => o.table === 'transactions' && o.verb === 'select' && o.filters.some(([c, v]) => c === 'statement_id' && v === id)).length;
     const escreveu = (id: string) =>
       banco.fake.ops.filter((o) => o.table === 'statements' && o.verb === 'update' && o.filters.some(([c, v]) => c === 'id' && v === id)).length;
 
-    const [linhasB, escritasC] = [leuLinhas('b-nov'), escreveu('c-nov')];
-    expect(await gerarProntos(banco.fake.client, ESC)).toEqual({ gerados: [], segurados: ['c-nov'] });
+    const [linhasB, escritasB] = [leuLinhas('b-nov'), escreveu('b-nov')];
+    expect(await gerarProntos(banco.fake.client, ESC)).toEqual({ gerados: [], segurados: [] });
     expect(leuLinhas('b-nov')).toBe(linhasB); // B: nada mudou, nem relê
-    expect(escreveu('c-nov')).toBe(escritasC); // C: mesmo motivo, não regrava
+    expect(escreveu('b-nov')).toBe(escritasB); // nem regrava o motivo
 
-    // o escritório gera outubro de C à mão e põe a conta de COMISSÃO num arquivo de B
+    // o escritório põe a conta de COMISSÃO num arquivo de B
     const depois = new Date(Date.now() + 60_000).toISOString();
-    Object.assign(banco.st('c-out'), { status: 'gerado' });
-    banco.tabelas.export_files!.push({ owner_id: ESC, statement_id: 'c-out', gerado_em: depois });
+    banco.tabelas.export_files!.push({ owner_id: ESC, statement_id: 'b-out', gerado_em: depois });
     banco.historico[B]!.push(hist(K_COMISSAO, '20001', '2026-10-31', { gerado_em: depois }));
 
     const r = await gerarProntos(banco.fake.client, ESC);
-    expect(r.gerados.sort()).toEqual(['b-nov', 'c-nov']);
+    expect(r.gerados).toEqual(['b-nov']);
     expect(banco.st('b-nov')).toMatchObject({ status: 'gerado', banco_conta_contabil: '10003', auto_motivo: null });
-    expect(banco.st('c-nov')).toMatchObject({ status: 'gerado', banco_conta_contabil: '10004', auto_motivo: null });
   });
 
   it('o arquivo não saiu → fica na Importação com o motivo (e o Painel mostra)', async () => {
@@ -372,7 +366,8 @@ describe('gerarProntos — a varredura', () => {
 
   it('dois pedidos ao mesmo tempo não geram o mesmo extrato duas vezes', async () => {
     const [r1, r2] = await Promise.all([gerarProntos(banco.fake.client, ESC), gerarProntos(banco.fake.client, ESC)]);
-    expect(gerar).toHaveBeenCalledTimes(1);
+    const ids = gerar.mock.calls.map(([, p]) => p.statementId).sort();
+    expect(ids).toEqual(['a-nov', 'c-nov', 'e-ago']); // cada um uma vez só
     expect(r1).toBe(r2);
   });
 

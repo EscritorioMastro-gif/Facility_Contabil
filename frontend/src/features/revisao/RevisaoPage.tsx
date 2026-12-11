@@ -11,16 +11,14 @@ import { useToast } from '@/lib/toast';
 import { useAtalhoSalvar } from '@/lib/useAtalhoSalvar';
 import { ApiError } from '@/lib/api';
 import { criterioEmTexto, normalizarBusca, useBuscaHistorico } from '@/lib/buscaHistorico';
-import { formatDate, formatMoney } from '@/lib/format';
+import { formatDate } from '@/lib/format';
 import type { Transaction } from '@/lib/types';
 import {
-  type SaldoDoCliente,
   useGenerateDominio,
   useSaveTransactions,
   useStatement,
   useUpdateStatementHeader,
 } from '@/features/statements/api';
-import { SaldoReconciliacao } from '@/features/statements/SaldoReconciliacao';
 import { ReimportarExtrato } from '@/features/statements/ReimportarExtrato';
 import { useClassificacoes } from '@/features/classificacao/api';
 import { transferenciaDoPar } from '@/features/classificacao/regraSistema';
@@ -30,19 +28,6 @@ import { TransactionRow } from './TransactionRow';
 import { type RowDraft, useRevisaoDraft } from './useRevisaoDraft';
 
 type Filter = 'todas' | 'entrada' | 'saida' | 'pendentes' | 'conferir' | 'inativadas';
-
-/** O que gerar o arquivo fez com o saldo do cadastro do cliente, em uma frase. */
-function textoSaldoDoCliente(s: SaldoDoCliente | null): string | null {
-  if (!s) return null;
-  const valor = s.valor === null ? '' : formatMoney(Math.round(s.valor * 100));
-  if (s.situacao === 'atualizado') {
-    return `Saldo do cliente agora é ${valor}: é o saldo inicial do próximo extrato.`;
-  }
-  if (s.situacao === 'mantido') {
-    return `O saldo do cliente continua ${valor}: ele já vem de um extrato mais novo${s.ate ? ` (até ${formatDate(s.ate)})` : ''}.`;
-  }
-  return 'O saldo do cliente NÃO foi atualizado — confira o saldo no cadastro antes da próxima importação.';
-}
 
 export function RevisaoPage() {
   const { id = '' } = useParams<{ id: string }>();
@@ -188,7 +173,6 @@ export function RevisaoPage() {
 
   const st = data.statement;
   const complementoModo = st.complemento_modo ?? 'extrato';
-  const saldoInicial = Number(st.saldo_inicial ?? 0) || 0;
 
   /** Lançamentos ativos que uma ação em massa alcança: uma direção inteira ou o que o filtro mostra na tela. */
   function linhasDoAlvo(alvo: AlvoEmMassa): Transaction[] {
@@ -269,12 +253,7 @@ export function RevisaoPage() {
       onSuccess: (r) =>
         toast({
           texto: 'Arquivo do Domínio gerado',
-          detalhe: [
-            `${r.filename} · ${r.linhas} linhas — importe em Utilitários → Importação → Lançamentos contábeis em lote.`,
-            textoSaldoDoCliente(r.saldo),
-          ]
-            .filter(Boolean)
-            .join(' '),
+          detalhe: `${r.filename} · ${r.linhas} linhas — importe em Utilitários → Importação → Lançamentos contábeis em lote.`,
           duracao: 10000,
         }),
     });
@@ -355,24 +334,17 @@ export function RevisaoPage() {
         </div>
       </div>
 
-      {/* cabeçalho e conferência lado a lado, da mesma altura; ações em massa embaixo, de ponta a ponta */}
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-        <HeaderForm
-          st={{
-            banco_conta_contabil: st.banco_conta_contabil ?? '',
-            hist_code_entrada: st.hist_code_entrada,
-            hist_code_saida: st.hist_code_saida,
-            lote_numero: st.lote_numero,
-          }}
-          onSave={(f) => header.mutate(f, { onSuccess: () => toast({ texto: 'Cabeçalho salvo' }) })}
-          saving={header.isPending}
-        />
-        <SaldoReconciliacao
-          transactions={transactions}
-          saldoInicial={saldoInicial}
-          onSaldoInicial={(v) => header.mutate({ saldo_inicial: v.toFixed(2) })}
-        />
-      </div>
+      {/* cabeçalho de ponta a ponta (o controle de saldo saiu do sistema, 2026-12-11); ações em massa embaixo */}
+      <HeaderForm
+        st={{
+          banco_conta_contabil: st.banco_conta_contabil ?? '',
+          hist_code_entrada: st.hist_code_entrada,
+          hist_code_saida: st.hist_code_saida,
+          lote_numero: st.lote_numero,
+        }}
+        onSave={(f) => header.mutate(f, { onSuccess: () => toast({ texto: 'Cabeçalho salvo' }) })}
+        saving={header.isPending}
+      />
 
       <BulkBar
         onApply={applyCampos}
@@ -538,13 +510,7 @@ export function RevisaoPage() {
           Arquivo <span className="font-mono">{gerar.data.filename}</span> gerado ({gerar.data.linhas}{' '}
           linhas) e baixado. Importe no Domínio: Utilitários → Importação → Lançamentos contábeis em
           lote.
-          {gerar.data.saldo && gerar.data.saldo.situacao !== 'erro' && (
-            <> {textoSaldoDoCliente(gerar.data.saldo)}</>
-          )}
         </p>
-      )}
-      {gerar.isSuccess && gerar.data?.saldo?.situacao === 'erro' && (
-        <p className="alert alert-warn">{textoSaldoDoCliente(gerar.data.saldo)}</p>
       )}
 
       <BarraAcoes
@@ -663,8 +629,8 @@ function HeaderForm({
       }}
     >
       <p className="card-title">Cabeçalho do Domínio</p>
-      {/* 4 campos numa linha quando o card ocupa a largura toda; 2 × 2 ao lado da conferência */}
-      <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-2">
+      {/* 4 campos numa linha; 2 × 2 em tela estreita */}
+      <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Field label="Conta do banco">
           <input className="input input-mono h-10" value={banco} onChange={(e) => setBanco(e.target.value)} />
         </Field>

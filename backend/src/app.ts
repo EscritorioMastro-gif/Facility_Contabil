@@ -46,9 +46,6 @@ export function createApp(): Express {
         'Content-Disposition',
         'X-Export-Sha256',
         'X-Export-Linhas',
-        'X-Saldo-Cliente',
-        'X-Saldo-Valor',
-        'X-Saldo-Ate',
       ],
     }),
   );

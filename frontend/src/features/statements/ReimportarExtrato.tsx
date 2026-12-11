@@ -10,7 +10,7 @@ const ACCEPT = '.pdf,.ofx,.qfx,.csv,.txt,.xls,.xlsx';
 
 /**
  * Troca o arquivo de uma importação existente. Substitui os lançamentos e volta
- * o extrato pra "em revisão". Cliente, lote e saldo inicial são mantidos.
+ * o extrato pra "em revisão". Cliente e lote são mantidos.
  * Importação de planilha Excel (colunas escolhidas na mão) não reimporta — a
  * leitura automática não sabe as colunas. Extrato que o cliente já aprovou
  * também não: trocar o arquivo apagaria o que ele classificou (migration 0031).

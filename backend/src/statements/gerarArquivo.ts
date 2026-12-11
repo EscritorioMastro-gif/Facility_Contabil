@@ -1,8 +1,8 @@
 /**
  * Gera o arquivo do Domínio de um extrato: confere os lançamentos (todo ativo
  * com conta e código de histórico), monta o arquivo, guarda no bucket, registra
- * em export_files, marca o extrato como gerado e avança o saldo do cadastro do
- * cliente. Saiu do POST /statements/:id/export (2026-12-11) para a geração
+ * em export_files e marca o extrato como gerado. Não mexe em saldo: o controle
+ * de saldo saiu do sistema (2026-12-11). Saiu do POST /statements/:id/export (2026-12-11) para a geração
  * sozinha (painel/gerarSozinho.ts) usar exatamente o mesmo caminho.
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -16,30 +16,6 @@ export const EXPORT_BUCKET = 'exports';
 
 const STMT_COLS =
   'id, client_id, arquivo_nome, storage_path, formato, banco_id, conta_ofx, period_start, period_end, banco_conta_contabil, hist_code_entrada, hist_code_saida, lote_numero, saldo_inicial, saldo_final, complemento_modo, status, origem_modulo, excel_mapeamento, erro_msg, totais, created_at, updated_at, aprovado_em, aprovado_por_email, aprovado_qtd, aprovado_pendentes, classificacao_alterada_em, titular_doc, conta_chave, conferencia, sistema_alterou_em';
-
-export type SaldoCliente = {
-  /** atualizado = o cadastro passou a ter o saldo final deste extrato;
-   *  mantido = o cadastro já tem saldo de um período mais novo; erro = não deu pra gravar */
-  situacao: 'atualizado' | 'mantido' | 'erro';
-  /** saldo do cadastro depois da operação */
-  saldo: number | null;
-  /** fim do período do extrato que define o saldo do cadastro (AAAA-MM-DD) */
-  ate: string | null;
-};
-
-async function avancarSaldoCliente(supabase: SupabaseClient, statementId: string): Promise<SaldoCliente> {
-  const { data, error } = await supabase.rpc('avancar_saldo_cliente', { p_statement: statementId });
-  if (error || !data || typeof data !== 'object') {
-    logger.warn({ err: error, statementId }, 'arquivo gerado, mas o saldo do cliente não foi atualizado');
-    return { situacao: 'erro', saldo: null, ate: null };
-  }
-  const r = data as { atualizado: boolean; saldo: number | string | null; ate: string | null };
-  return {
-    situacao: r.atualizado ? 'atualizado' : 'mantido',
-    saldo: r.saldo === null || r.saldo === undefined ? null : Number(r.saldo),
-    ate: r.ate ?? null,
-  };
-}
 
 type LinhaTransf = {
   ordem: number;
@@ -107,7 +83,7 @@ export async function contasDasTransferencias(supabase: SupabaseClient, txns: Li
   return { fora, conta };
 }
 
-export type ArquivoGerado = { out: ReturnType<typeof buildDominioFile>; saldo: SaldoCliente; clientId: string };
+export type ArquivoGerado = { out: ReturnType<typeof buildDominioFile>; clientId: string };
 
 /**
  * supabase: o do login (RLS) no botão "Gerar"; o da service_role na geração
@@ -217,11 +193,5 @@ export async function gerarArquivoDominio(
     });
     // gerou de novo: o aviso de "o sistema marcou transferência depois" já foi atendido
     await supabase.from('statements').update({ status: 'gerado', sistema_alterou_em: null }).eq('id', p.statementId);
-
-    // Arquivo gerado = extrato fechado: o saldo final dele vira o saldo do
-    // cadastro do cliente (ponto de partida do próximo extrato). Período mais
-    // antigo que o que já moveu o saldo não volta pra trás (migration 0029).
-    // Falhar aqui não segura o arquivo — a tela avisa que o saldo não mudou.
-    const saldo = await avancarSaldoCliente(supabase, p.statementId);
-  return { out, saldo, clientId: String(stmt.client_id) };
+  return { out, clientId: String(stmt.client_id) };
 }

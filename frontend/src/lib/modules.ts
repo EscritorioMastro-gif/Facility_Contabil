@@ -59,8 +59,8 @@ export const MODULES: ModuleDef[] = [
   {
     id: 'cadastros',
     label: 'Cadastros',
-    description: 'Cadastro de clientes e os ajustes ligados a eles (código Domínio, conta do banco, saldo inicial).',
-    resumo: 'Clientes, contas do banco, saldos e a equipe do escritório.',
+    description: 'Cadastro de clientes e os ajustes ligados a eles (código Domínio, conta do banco, históricos).',
+    resumo: 'Clientes, contas do banco e a equipe do escritório.',
     home: '/clientes',
     match: (p) => p.startsWith('/clientes') || p.startsWith('/equipe'),
     nav: [

@@ -5,7 +5,7 @@ import { IconHistorico, IconLixeira, IconMais, IconSetaDireita, IconX } from '@/
 import { CarregandoLinhas, ErroCarregar, PageHeader, Segmented, Vazio } from '@/components/ui';
 import { Paginacao, useItensPorPagina } from '@/components/Paginacao';
 import { ApiError } from '@/lib/api';
-import { formatDate, formatMoney } from '@/lib/format';
+import { formatDate } from '@/lib/format';
 import type { Statement, StatementStatus } from '@/lib/types';
 import { useClienteNaUrl } from '@/lib/clienteNaUrl';
 import { useClients } from '@/features/clients/api';
@@ -181,7 +181,6 @@ export function HistoricoPage() {
                 <th className="px-4 py-2">Arquivo</th>
                 <th className="px-4 py-2">Período</th>
                 <th className="px-4 py-2 text-right">Lanç.</th>
-                <th className="px-4 py-2 text-right">Saldo final</th>
                 <th className="px-4 py-2">Status</th>
                 <th className="px-4 py-2"></th>
               </tr>
@@ -215,9 +214,6 @@ export function HistoricoPage() {
                         : '—'}
                     </td>
                     <td className="px-4 py-2 text-right text-slate-600">{totais?.qtd ?? '—'}</td>
-                    <td className="whitespace-nowrap px-4 py-2 text-right tabular-nums text-slate-600">
-                      {s.saldo_final != null ? formatMoney(Math.round(Number(s.saldo_final) * 100)) : '—'}
-                    </td>
                     <td className="px-4 py-2">
                       <span className={`chip chip-dot ${st.cls}`}>{st.text}</span>
                     </td>

@@ -55,8 +55,6 @@ export function ImportPage() {
       <ResultadoImportacao
         titulo="Extrato lido"
         result={result}
-        saldoInicial={cab.saldoInicialNum}
-        onSaldoInicial={(v) => cab.setSaldoInicial(v.toFixed(2).replace('.', ','))}
         onNova={() => setResult(null)}
       />
     );
@@ -66,7 +64,7 @@ export function ImportPage() {
     <section className="space-y-6">
       <PageHeader
         titulo="Nova importação"
-        descricao="Leia o extrato bancário do cliente: o sistema separa entradas e saídas, confere o saldo e já traz as contas que a memória conhece."
+        descricao="Leia o extrato bancário do cliente: o sistema separa entradas e saídas e já traz as contas que a memória conhece."
       >
         <Etapas etapas={ETAPAS_IMPORTACAO} atual={0} />
       </PageHeader>
@@ -170,9 +168,9 @@ export function ImportPage() {
         <Ajuda>
           {origem === 'novo' ? (
             <>
-              <PassoAjuda n={1}>Escolha o cliente: conta do banco, históricos e saldo inicial vêm do cadastro.</PassoAjuda>
+              <PassoAjuda n={1}>Escolha o cliente: conta do banco e históricos vêm do cadastro.</PassoAjuda>
               <PassoAjuda n={2}>Arraste o extrato (PDF, OFX, CSV, XLS ou XLSX). O leitor separa entradas e saídas.</PassoAjuda>
-              <PassoAjuda n={3}>Confira o saldo, defina as contas na Revisão e gere o arquivo do Domínio.</PassoAjuda>
+              <PassoAjuda n={3}>Confira os lançamentos, defina as contas na Revisão e gere o arquivo do Domínio.</PassoAjuda>
               <NotaContaBanco cab={cab} />
             </>
           ) : (

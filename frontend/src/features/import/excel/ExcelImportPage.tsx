@@ -143,8 +143,6 @@ export function ExcelImportPage() {
       <ResultadoImportacao
         titulo="Planilha importada"
         result={result}
-        saldoInicial={cab.saldoInicialNum}
-        onSaldoInicial={(v) => cab.setSaldoInicial(v.toFixed(2).replace('.', ','))}
         onNova={recomecar}
         etapas={ETAPAS_EXCEL}
       />

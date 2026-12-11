@@ -1,8 +1,6 @@
-import { formatMoney } from '@/lib/format';
-import { origemDoSaldo } from '@/features/clients/saldo';
 import type { CabecalhoImportacao } from './useCabecalhoImportacao';
 
-/** Campos do cabeçalho da importação: cliente, conta do banco, lote, históricos e saldo inicial. */
+/** Campos do cabeçalho da importação: cliente, conta do banco, lote e históricos. */
 export function CamposCabecalho({ cab }: { cab: CabecalhoImportacao }) {
   const { selected } = cab;
   return (
@@ -82,30 +80,6 @@ export function CamposCabecalho({ cab }: { cab: CabecalhoImportacao }) {
             onChange={(e) => cab.setHistSaida(e.target.value)}
           />
         </div>
-      </div>
-
-      <div>
-        <label className="label" htmlFor="cab-saldo">
-          Saldo inicial da conta bancária
-        </label>
-        <div className="relative max-w-xs">
-          <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-semibold text-slate-400">
-            R$
-          </span>
-          <input
-            id="cab-saldo"
-            className="input pl-10 tabular-nums"
-            inputMode="decimal"
-            value={cab.saldoInicial}
-            onChange={(e) => cab.digitarSaldoInicial(e.target.value)}
-            placeholder="0,00"
-          />
-        </div>
-        <p className="hint">
-          {selected
-            ? `Cadastro do cliente: ${formatMoney(Math.round(Number(selected.saldo_inicial ?? 0) * 100))}${origemDoSaldo(selected) ? ` (${origemDoSaldo(selected)})` : ''}. Se o extrato começa com outro saldo, digite aqui — vale o que estiver neste campo.`
-            : 'Vem do cadastro do cliente (o saldo final do último arquivo do Domínio gerado); digite outro se o extrato começar com saldo diferente.'}
-        </p>
       </div>
     </>
   );

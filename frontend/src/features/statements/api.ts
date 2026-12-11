@@ -21,7 +21,6 @@ export type CabecalhoInput = {
   hist_code_entrada?: string;
   hist_code_saida?: string;
   lote_numero?: number;
-  saldo_inicial?: string;
 };
 
 export type CreateStatementInput = CabecalhoInput & {
@@ -45,7 +44,6 @@ function formCabecalho(input: CabecalhoInput & { file: File }): FormData {
   if (input.hist_code_entrada) fd.append('hist_code_entrada', input.hist_code_entrada);
   if (input.hist_code_saida) fd.append('hist_code_saida', input.hist_code_saida);
   if (input.lote_numero != null) fd.append('lote_numero', String(input.lote_numero));
-  if (input.saldo_inicial != null) fd.append('saldo_inicial', input.saldo_inicial);
   return fd;
 }
 
@@ -206,30 +204,11 @@ export function useSaveTransactions(statementId: string) {
   });
 }
 
-/** O que gerar o arquivo fez com o saldo do cadastro do cliente (migration 0029). */
-export type SaldoDoCliente = {
-  /** atualizado = o saldo final deste extrato virou o saldo do cadastro;
-   *  mantido = o cadastro já tem o saldo de um extrato mais novo; erro = não gravou */
-  situacao: 'atualizado' | 'mantido' | 'erro';
-  /** saldo do cadastro depois de gerar (reais) */
-  valor: number | null;
-  /** fim do período do extrato que define o saldo do cadastro */
-  ate: string | null;
-};
-
 export type DominioExport = {
   filename: string;
   linhas: number;
   sha256: string;
-  saldo: SaldoDoCliente | null;
 };
-
-function lerSaldoDoCliente(headers: Headers): SaldoDoCliente | null {
-  const situacao = headers.get('x-saldo-cliente');
-  if (situacao !== 'atualizado' && situacao !== 'mantido' && situacao !== 'erro') return null;
-  const valor = headers.get('x-saldo-valor');
-  return { situacao, valor: valor === null ? null : Number(valor), ate: headers.get('x-saldo-ate') };
-}
 
 export function useGenerateDominio(statementId: string) {
   const qc = useQueryClient();
@@ -244,13 +223,10 @@ export function useGenerateDominio(statementId: string) {
         filename,
         linhas: Number(headers.get('x-export-linhas') ?? 0),
         sha256: headers.get('x-export-sha256') ?? '',
-        saldo: lerSaldoDoCliente(headers),
       };
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['statements'] });
-      // o saldo do cadastro pode ter andado: a próxima importação parte dele
-      qc.invalidateQueries({ queryKey: ['clients'] });
     },
   });
 }
@@ -263,7 +239,6 @@ export function useUpdateStatementHeader(statementId: string) {
       hist_code_entrada?: string;
       hist_code_saida?: string;
       lote_numero?: number;
-      saldo_inicial?: string;
       complemento_modo?: ComplementoModo;
       status?: Extract<StatementStatus, 'classificacao' | 'revisao' | 'gerado'>;
     }) =>

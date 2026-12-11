@@ -34,7 +34,7 @@ export function HubPage() {
             <p className="mt-4 text-[15px] leading-relaxed text-slate-600">
               {ehCliente
                 ? 'Classifique os lançamentos do seu extrato, confira e aprove — o escritório recebe tudo pronto para a contabilidade. E confira os pedidos e as taxas do seu marketplace.'
-                : 'Do extrato bancário ao arquivo do Domínio: importação, classificação automática pela memória e conferência do saldo, num lugar só.'}
+                : 'Do extrato bancário ao arquivo do Domínio: importação e classificação automática pela memória, num lugar só.'}
             </p>
             <div className="mt-6 flex flex-wrap gap-2">
               {ehCliente ? (

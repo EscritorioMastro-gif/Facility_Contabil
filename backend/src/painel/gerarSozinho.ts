@@ -22,10 +22,10 @@
  *
  * O resto do cabeçalho é o da última vez do mesmo cliente (de preferência da
  * mesma conta bancária): conta do banco, códigos de histórico, lote e o modo
- * do complemento; o saldo inicial é o do cadastro, como no "Puxar". Os
- * arquivos saem na ordem dos meses (o saldo do cadastro anda a cada arquivo):
- * extrato com um anterior do mesmo cliente ainda não gerado espera; extrato
- * que ficou para trás (já há um mês mais novo gerado) segura para o escritório.
+ * do complemento. Sem saldo e sem ordem dos meses: o controle de saldo saiu do
+ * sistema (pedido do usuário, 2026-12-11) e o arquivo do Domínio não usa saldo
+ * — cada extrato pronto sai sozinho, mesmo com um mês anterior ainda aberto
+ * ou um mês mais novo já gerado.
  *
  * Gera pelo mesmo caminho do botão (statements/gerarArquivo.ts), com
  * export_files.automatico = true. Quem dispara: a aprovação do cliente
@@ -183,7 +183,6 @@ export type ExtratoAuto = {
 
 export type ClienteAuto = {
   id: string;
-  saldo_inicial: number | string | null;
   banco_conta_contabil: string | null;
   hist_code_entrada: string | null;
   hist_code_saida: string | null;
@@ -198,7 +197,6 @@ export type Cabecalho = {
 };
 
 const txt = (v: unknown) => String(v ?? '').trim();
-const mesAno = (dia: string) => `${dia.slice(5, 7)}/${dia.slice(0, 4)}`;
 
 /** Dia que ordena os extratos (o mesmo "mês do extrato" do Painel). */
 export const diaDoExtrato = (e: Pick<ExtratoAuto, 'period_start' | 'period_end' | 'created_at'>) =>
@@ -248,16 +246,8 @@ export function cabecalhoDoExtrato(
   };
 }
 
-/**
- * Mês que ficou para trás: o cliente já tem um extrato MAIS NOVO gerado. O
- * saldo do cadastro já andou para depois dele — gerar sozinho poria o saldo
- * inicial errado e ainda empurraria o saldo. Segura para o escritório.
- */
-export function motivoMesParaTras(x: ExtratoAuto, gerados: ExtratoAuto[]): string | null {
-  const novo = gerados.filter((g) => g.id !== x.id && diaDoExtrato(g) > diaDoExtrato(x)).sort((a, b) => diaDoExtrato(b).localeCompare(diaDoExtrato(a)))[0];
-  if (!novo) return null;
-  return `Este mês ficou para trás: o extrato de ${mesAno(diaDoExtrato(novo))} deste cliente já foi gerado, e o saldo do cadastro já está depois dele. Puxe para a Importação, confira o saldo inicial e gere à mão.`;
-}
+/** Começo do motivo das regras de saldo/ordem dos meses, retiradas em 2026-12-11. */
+const REGRAS_QUE_SAIRAM = ['Este mês ficou para trás:', 'Esperando o extrato de '];
 
 /** Aprovação inteira (sem pendentes) e nada mudado depois dela. */
 export const aprovadoInteiro = (x: ExtratoAuto) =>
@@ -268,6 +258,8 @@ export const aprovadoInteiro = (x: ExtratoAuto) =>
 /** Já tentou depois da última mudança que poderia destravar? Então não tenta de novo. */
 export function jaTentouSemMudanca(x: ExtratoAuto, ultimoArquivoDoEscritorio: string | null): boolean {
   if (!x.auto_tentado_em) return false;
+  // segurado por uma regra que saiu (ordem dos meses / saldo): tenta de novo
+  if (REGRAS_QUE_SAIRAM.some((r) => (x.auto_motivo ?? '').startsWith(r))) return false;
   const mudancas = [x.aprovado_em, x.classificacao_alterada_em, x.sistema_alterou_em, ultimoArquivoDoEscritorio].filter(
     (v): v is string => !!v,
   );
@@ -282,7 +274,6 @@ const COLS_EXTRATO =
   'id, client_id, period_start, period_end, created_at, status, conta_chave, banco_conta_contabil, hist_code_entrada, hist_code_saida, lote_numero, complemento_modo, aprovado_em, aprovado_pendentes, classificacao_alterada_em, sistema_alterou_em, auto_tentado_em, auto_motivo';
 const COLS_LINHA =
   'id, ordem, data, valor, direction, classificacao_id, conta_contabil, hist_code, ignorado, regra_sistema, transferencia_par_id';
-const AINDA_NAO_GERADOS = ['parsing', 'classificacao', 'revisao'];
 
 export type ResultadoVarredura = { gerados: string[]; segurados: string[] };
 
@@ -371,7 +362,6 @@ async function tentarExtrato(
     .from('statements')
     .update({
       ...cab.cabecalho,
-      saldo_inicial: Number(ctx.cliente.saldo_inicial ?? 0),
       status: 'revisao',
       auto_motivo: null,
       auto_tentado_em: agora,
@@ -410,7 +400,7 @@ type Contexto = { cliente: ClienteAuto; gerados: ExtratoAuto[]; historico: Histo
 async function carregarCliente(admin: SupabaseClient, escritorioId: string, cid: string): Promise<Contexto | null> {
   const { data: cliente, error: clErr } = await admin
     .from('clients')
-    .select('id, saldo_inicial, banco_conta_contabil, hist_code_entrada, hist_code_saida')
+    .select('id, banco_conta_contabil, hist_code_entrada, hist_code_saida')
     .eq('id', cid)
     .eq('owner_id', escritorioId)
     .maybeSingle();
@@ -466,35 +456,11 @@ async function varrer(admin: SupabaseClient, escritorioId: string, clientId?: st
   if (!aTentar.length) return out;
 
   const clientes = [...new Set(aTentar.map((x) => x.client_id))].sort();
-  const pendentes = await lerTodas<ExtratoAuto>(
-    (de, ate) =>
-      admin
-        .from('statements')
-        .select(COLS_EXTRATO)
-        .eq('owner_id', escritorioId)
-        .in('client_id', clientes)
-        .in('status', AINDA_NAO_GERADOS)
-        .order('id')
-        .range(de, ate),
-    'ler os extratos ainda não gerados',
-  );
-
   for (const cid of clientes) {
     try {
       let ctx: Contexto | null | undefined;
-      const geradosAgora = new Set<string>();
       const doCliente = aTentar.filter((x) => x.client_id === cid).sort((a, b) => diaDoExtrato(a).localeCompare(diaDoExtrato(b)));
       for (const x of doCliente) {
-        const anterior = pendentes
-          .filter((y) => y.client_id === cid && y.id !== x.id && !geradosAgora.has(y.id) && diaDoExtrato(y) < diaDoExtrato(x))
-          .sort((a, b) => diaDoExtrato(a).localeCompare(diaDoExtrato(b)))[0];
-        if (anterior) {
-          // sem marcar a tentativa: tenta de novo assim que o anterior sair (gerado aqui ou à mão)
-          const motivo = `Esperando o extrato de ${mesAno(diaDoExtrato(anterior))} deste cliente ser gerado: os arquivos saem na ordem dos meses (o saldo do banco anda a cada arquivo).`;
-          if (x.auto_motivo !== motivo) await segurar(admin, escritorioId, x.id, motivo, { tentativa: false });
-          out.segurados.push(x.id);
-          continue;
-        }
         if (ctx === undefined) ctx = await carregarCliente(admin, escritorioId, cid);
         if (!ctx) break;
         if (jaTentouSemMudanca(x, ctx.ultimoArquivo)) {
@@ -502,15 +468,8 @@ async function varrer(admin: SupabaseClient, escritorioId: string, clientId?: st
           await marcarTentativa(admin, escritorioId, x.id);
           continue;
         }
-        const paraTras = motivoMesParaTras(x, ctx.gerados);
-        if (paraTras) {
-          await segurar(admin, escritorioId, x.id, paraTras);
-          out.segurados.push(x.id);
-          continue;
-        }
         const r = await tentarExtrato(admin, escritorioId, x, ctx);
         if (r === 'gerado') {
-          geradosAgora.add(x.id);
           out.gerados.push(x.id);
           ctx.gerados.unshift({ ...x, status: 'gerado' });
         } else if (r === 'segurado') out.segurados.push(x.id);

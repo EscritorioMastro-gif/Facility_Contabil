@@ -834,14 +834,11 @@ statementsRouter.post('/:id/export', async (req, res, next) => {
     const escritorioId = escritorioDe(req); // dono do arquivo
     const statementId = req.params.id;
 
-    const { out, saldo } = await gerarArquivoDominio(supabase, {
+    const { out } = await gerarArquivoDominio(supabase, {
       statementId,
       escritorioId,
       geradoPor: userId,
     });
-    res.setHeader('X-Saldo-Cliente', saldo.situacao);
-    if (saldo.saldo !== null) res.setHeader('X-Saldo-Valor', saldo.saldo.toFixed(2));
-    if (saldo.ate) res.setHeader('X-Saldo-Ate', saldo.ate);
 
     res.setHeader('Content-Type', 'text/plain; charset=iso-8859-1');
     res.setHeader('Content-Disposition', `attachment; filename="${out.filename}"`);

@@ -97,7 +97,7 @@ export function ClientsPage() {
     <section className="space-y-5">
       <PageHeader
         titulo="Clientes"
-        descricao="Código no Domínio, conta contábil do banco, históricos padrão e saldo inicial de cada cliente — tudo que a importação preenche sozinha."
+        descricao="Código no Domínio, conta contábil do banco, e históricos padrão de cada cliente — tudo que a importação preenche sozinha."
         acoes={
           <button className="btn-primary" onClick={() => setCreating(true)}>
             <IconMais className="h-4 w-4" />

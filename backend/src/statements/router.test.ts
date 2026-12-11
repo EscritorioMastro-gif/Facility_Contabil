@@ -992,7 +992,7 @@ describe('POST /statements/:id/export', () => {
     expect(res.headers['x-export-linhas']).toBe(String(1 + 2 * 1211 + 1));
   });
 
-  describe('saldo do cadastro do cliente (migration 0029)', () => {
+  describe('saldo do cadastro do cliente (fora do sistema desde 2026-12-11)', () => {
     const txnOk = {
       ordem: 0,
       data: '2026-07-10',
@@ -1028,38 +1028,15 @@ describe('POST /statements/:id/export', () => {
       return { app, rpcOps, ops };
     }
 
-    it('gerar o arquivo leva o saldo final do extrato pro cadastro e conta pra tela', async () => {
-      const { app, rpcOps, ops } = appComSaldo(() => ({
-        data: { atualizado: true, saldo_final: 1500, saldo: 1500, ate: '2026-07-31' },
-        error: null,
-      }));
-      const res = await request(app).post('/statements/s1/export');
-      expect(res.status).toBe(200);
-      expect(rpcOps).toEqual([{ fn: 'avancar_saldo_cliente', args: { p_statement: 's1' } }]);
-      expect(ops.some((o) => o.table === 'export_files' && o.verb === 'insert')).toBe(true);
-      expect(res.headers['x-saldo-cliente']).toBe('atualizado');
-      expect(res.headers['x-saldo-valor']).toBe('1500.00');
-      expect(res.headers['x-saldo-ate']).toBe('2026-07-31');
-    });
-
-    it('cadastro com saldo de um período mais novo: avisa que manteve', async () => {
-      const { app } = appComSaldo(() => ({
-        data: { atualizado: false, saldo_final: 1500, saldo: '2009.5', ate: '2026-09-30' },
-        error: null,
-      }));
-      const res = await request(app).post('/statements/s1/export');
-      expect(res.status).toBe(200);
-      expect(res.headers['x-saldo-cliente']).toBe('mantido');
-      expect(res.headers['x-saldo-valor']).toBe('2009.50');
-      expect(res.headers['x-saldo-ate']).toBe('2026-09-30');
-    });
-
-    it('falha ao gravar o saldo não segura o arquivo — avisa a tela', async () => {
-      const { app } = appComSaldo(() => ({ data: null, error: { message: 'boom', code: 'XX000' } }));
+    it('gerar o arquivo não mexe no saldo do cadastro (o controle de saldo saiu, 2026-12-11)', async () => {
+      const { app, rpcOps, ops } = appComSaldo(() => ({ data: null, error: { message: 'não devia chamar', code: 'XX000' } }));
       const res = await request(app).post('/statements/s1/export');
       expect(res.status).toBe(200);
       expect(res.headers['content-disposition']).toContain('.txt');
-      expect(res.headers['x-saldo-cliente']).toBe('erro');
+      expect(rpcOps).toEqual([]);
+      expect(ops.some((o) => o.table === 'export_files' && o.verb === 'insert')).toBe(true);
+      expect(ops.some((o) => o.table === 'clients')).toBe(false);
+      expect(res.headers['x-saldo-cliente']).toBeUndefined();
       expect(res.headers['x-saldo-valor']).toBeUndefined();
     });
   });

@@ -4,32 +4,22 @@ import { TabelaRolavel } from '@/components/TabelaRolavel';
 import { Segmented } from '@/components/ui';
 import { formatDate, formatMoney } from '@/lib/format';
 import type { Direction, Transaction } from '@/lib/types';
-import { computeSaldo } from './saldo';
 
 type Filter = 'todas' | 'entrada' | 'saida';
 
 export function TransactionsTable({
   transactions,
   readOnly = false,
-  saldoInicial,
 }: {
   transactions: Transaction[];
   readOnly?: boolean;
-  /** Se informado, mostra a coluna "Saldo" (acumulado) em reais. */
-  saldoInicial?: number;
 }) {
   const [filter, setFilter] = useState<Filter>('todas');
-  const showSaldo = saldoInicial !== undefined;
 
-  const saldo = useMemo(
-    () => (showSaldo ? computeSaldo(transactions, saldoInicial) : null),
-    [transactions, saldoInicial, showSaldo],
-  );
-
-  // ordena cronologicamente quando mostra saldo (senão fica sem sentido)
+  // ordem cronológica (data, depois a ordem do arquivo) — a mesma de quando a tabela mostrava o saldo
   const ordered = useMemo(
-    () => (saldo ? saldo.cronologica : transactions),
-    [saldo, transactions],
+    () => [...transactions].sort((a, b) => a.data.localeCompare(b.data) || a.ordem - b.ordem),
+    [transactions],
   );
 
   const shown = useMemo(
@@ -96,13 +86,11 @@ export function TransactionsTable({
               <th className="px-3 py-2">Histórico do extrato</th>
               <th className="px-3 py-2 text-right">Valor</th>
               <th className="px-3 py-2">Tipo</th>
-              {showSaldo && <th className="px-3 py-2 text-right">Saldo</th>}
               {!readOnly && <th className="px-3 py-2">Conta contábil</th>}
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {pag.daPagina.map((t) => {
-              const s = saldo?.aposPorId.get(t.id);
               return (
                 <tr key={t.id}>
                   <td className="whitespace-nowrap px-3 py-1.5 text-slate-600">
@@ -115,15 +103,6 @@ export function TransactionsTable({
                   <td className="px-3 py-1.5">
                     <DirBadge dir={t.direction} />
                   </td>
-                  {showSaldo && (
-                    <td
-                      className={`whitespace-nowrap px-3 py-1.5 text-right tabular-nums ${
-                        s !== undefined && s < 0 ? 'text-red-600' : 'text-slate-500'
-                      }`}
-                    >
-                      {s !== undefined ? formatMoney(s) : '—'}
-                    </td>
-                  )}
                   {!readOnly && (
                     <td className="px-3 py-1.5 font-mono text-xs text-slate-500">{t.conta_contabil ?? '—'}</td>
                   )}
@@ -131,19 +110,6 @@ export function TransactionsTable({
               );
             })}
           </tbody>
-          {showSaldo && saldo && filter === 'todas' && pag.pagina === pag.paginas && (
-            <tfoot className="border-t border-slate-200 bg-slate-50 text-sm">
-              <tr>
-                <td colSpan={4} className="px-3 py-2 text-right font-medium text-slate-600">
-                  Saldo final calculado
-                </td>
-                <td className="px-3 py-2 text-right font-semibold tabular-nums text-slate-800">
-                  {formatMoney(saldo.finalCents)}
-                </td>
-                {!readOnly && <td />}
-              </tr>
-            </tfoot>
-          )}
         </table>
       </TabelaRolavel>
     </div>
