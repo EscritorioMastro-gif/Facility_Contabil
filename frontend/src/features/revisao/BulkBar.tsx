@@ -1,8 +1,15 @@
-import { useEffect, useId, useState } from 'react';
+import { useId, useState } from 'react';
 import type { ComplementoModo } from '@/lib/types';
 
-/** A quem a ação em massa se aplica: uma direção inteira ou o que a tabela está filtrando (busca ou classificação). */
+/** A quem o inativar se aplica: uma direção inteira ou o que a tabela está mostrando. */
 export type AlvoEmMassa = 'entrada' | 'saida' | 'busca';
+
+/**
+ * Valor do "Aplicar em": 'saida' / 'entrada' (todas), 'busca' (o que a tabela
+ * mostra por uma busca digitada ou por outra aba), 'c:<classificação>' ou
+ * 'd:<sentido>:<histórico>' (histórico do extrato que se repete).
+ */
+export type GrupoAplicarEm = { titulo: string; opcoes: { valor: string; rotulo: string; qtd: number }[] };
 
 /** O que aplicar de uma vez (campo vazio = não mexe). */
 export type CamposEmMassa = { conta?: string; hist?: string; complemento?: string };
@@ -27,31 +34,38 @@ const MODO_USA_COMPLEMENTO: Record<ComplementoModo, boolean> = {
 /**
  * Ações em massa da Revisão, de ponta a ponta da tela (pedido do user,
  * 2026-12-09): em cima, o que preencher e onde; embaixo, o complemento do
- * arquivo e o inativar. Com um filtro na tabela — busca pelo histórico
- * (começa com / contém / idêntico) ou a classificação do cliente — "os
- * filtrados na tabela" vira o alvo. Conta, cód. histórico e complemento vão
- * juntos num "Aplicar" só (2026-12-11: "filtro classificação, coloco a conta e
- * histórico e complemento e aplico em lote"); campo vazio não mexe.
+ * arquivo e o inativar. Conta, cód. histórico e complemento vão juntos num
+ * "Aplicar" só; campo vazio não mexe.
+ *
+ * "Aplicar em" é o filtro da tabela (2026-12-11: "muito confuso, deixe eu
+ * selecionar as descrições aqui no aplicar em massa junto com os outros
+ * filtros de entrada e saída"): todas as saídas / entradas, cada classificação
+ * do cliente e cada histórico do extrato que se repete. Escolher uma opção
+ * filtra a tabela, e o que a tabela mostra é o que muda.
  */
 export function BulkBar({
   onApply,
   onIgnore,
+  aplicarEm,
+  onAplicarEm,
+  grupos,
   contagem,
-  filtroAtivo,
-  criterioFiltro,
   inativados,
   complementoModo,
   onComplementoModo,
   savingModo,
 }: {
-  onApply: (alvo: AlvoEmMassa, campos: CamposEmMassa) => void;
+  /** aplica nos lançamentos ativos que a tabela mostra */
+  onApply: (campos: CamposEmMassa) => void;
   onIgnore: (alvo: AlvoEmMassa | 'reativar') => void;
-  /** lançamentos ativos em cada alvo */
+  /** opção escolhida — sempre a que a tabela está mostrando */
+  aplicarEm: string;
+  /** escolheu outra opção: a página filtra a tabela por ela */
+  onAplicarEm: (valor: string) => void;
+  /** classificações e históricos repetidos, por sentido */
+  grupos: GrupoAplicarEm[];
+  /** lançamentos ativos: todas as saídas, todas as entradas e os que a tabela mostra ('busca') */
   contagem: Record<AlvoEmMassa, number>;
-  /** a tabela está filtrada (busca de texto ou classificação) */
-  filtroAtivo: boolean;
-  /** "histórico começando por “pix”" / "classificação ALUGUEL" — o que o filtro mostra */
-  criterioFiltro: string;
   inativados: number;
   complementoModo: ComplementoModo;
   onComplementoModo: (m: ComplementoModo) => void;
@@ -60,16 +74,10 @@ export function BulkBar({
   const [conta, setConta] = useState('');
   const [hist, setHist] = useState('');
   const [complemento, setComplemento] = useState('');
-  const [alvo, setAlvo] = useState<AlvoEmMassa>('saida');
   const id = useId();
 
-  // filtrou → a ação vale para o que a tabela mostra;
-  // tirou o filtro → volta para "todas as saídas"
-  useEffect(() => {
-    setAlvo((a) => (filtroAtivo ? 'busca' : a === 'busca' ? 'saida' : a));
-  }, [filtroAtivo]);
-
-  const qtd = contagem[alvo];
+  const qtd = contagem.busca;
+  const porDirecao = aplicarEm === 'saida' || aplicarEm === 'entrada';
   const semAlvo = qtd === 0;
   const algumCampo = !!(conta.trim() || hist.trim() || complemento.trim());
   const complementoSomeNoArquivo = !!complemento.trim() && !MODO_USA_COMPLEMENTO[complementoModo];
@@ -83,7 +91,7 @@ export function BulkBar({
         onSubmit={(e) => {
           e.preventDefault();
           if (!algumCampo || semAlvo) return;
-          onApply(alvo, {
+          onApply({
             ...(conta.trim() ? { conta: conta.trim() } : {}),
             ...(hist.trim() ? { hist: hist.trim() } : {}),
             ...(complemento.trim() ? { complemento: complemento.trim() } : {}),
@@ -101,16 +109,31 @@ export function BulkBar({
           <select
             id={`${id}-alvo`}
             className="input h-10"
-            value={alvo}
-            onChange={(e) => setAlvo(e.target.value as AlvoEmMassa)}
+            value={aplicarEm}
+            onChange={(e) => onAplicarEm(e.target.value)}
           >
-            {filtroAtivo && <option value="busca">os filtrados na tabela ({contagem.busca})</option>}
+            {aplicarEm === 'busca' && <option value="busca">os que a tabela mostra ({qtd})</option>}
             <option value="saida">todas as saídas ({contagem.saida})</option>
             <option value="entrada">todas as entradas ({contagem.entrada})</option>
+            {grupos
+              .filter((g) => g.opcoes.length > 0)
+              .map((g) => (
+                <optgroup key={g.titulo} label={g.titulo}>
+                  {g.opcoes.map((o) => (
+                    <option key={o.valor} value={o.valor}>
+                      {o.rotulo} ({o.qtd})
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
           </select>
-          {alvo === 'busca' && (
-            <span className="hint mt-1">Os ativos que a tabela mostra agora: {criterioFiltro}, na aba aberta.</span>
-          )}
+          <span className="hint mt-1">
+            {qtd === 0
+              ? 'Nenhum lançamento ativo na tabela.'
+              : qtd === 1
+                ? 'Muda o lançamento que a tabela mostra.'
+                : `Muda os ${qtd} lançamentos que a tabela mostra.`}
+          </span>
         </div>
 
         <div className="flex min-w-0 flex-col">
@@ -206,14 +229,14 @@ export function BulkBar({
             Inativar <span className="normal-case tracking-normal text-slate-400">(não vão para o arquivo)</span>
           </span>
           <div className="flex flex-wrap gap-2" role="group" aria-labelledby={`${id}-inativar`}>
-            {filtroAtivo && (
+            {!porDirecao && (
               <button
                 type="button"
                 className="btn-danger-soft btn-sm h-10"
                 disabled={!contagem.busca}
                 onClick={() => onIgnore('busca')}
               >
-                os filtrados na tabela ({contagem.busca})
+                os que a tabela mostra ({contagem.busca})
               </button>
             )}
             <button
