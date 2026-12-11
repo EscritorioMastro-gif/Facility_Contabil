@@ -1,0 +1,333 @@
+import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { IconChave, IconCopiar, IconPainel } from '@/components/icons';
+import { BarraProgresso, CarregandoLinhas, ErroCarregar, PageHeader, Segmented, Vazio } from '@/components/ui';
+import { useToast } from '@/lib/toast';
+import { useChavePasta, useGerarChavePasta, usePainel, type EmpresaPainel, type ExtratoPainel, type Situacao } from './api';
+import {
+  ORDEM_SITUACOES,
+  SITUACOES,
+  dataHora,
+  destinoDoExtrato,
+  mesDeFechamento,
+  nomeMes,
+  rotuloMes,
+  semAcento,
+  somarMeses,
+} from './situacao';
+
+/**
+ * Painel do mês (módulo Painel, acima de Cadastros — pedido de 2026-12-11):
+ * cada empresa ativa no mês escolhido — pendente de classificação (nenhum
+ * extrato), faltam lançamentos a classificar, falta gerar, ou preenchido 100%
+ * com o arquivo do Domínio já na pasta "Extratos do Facility" da Conferência
+ * Contábil — e os 6 meses até ele, pra ver o atraso de cada uma.
+ */
+
+const JANELA = 6;
+type Filtro = 'todas' | Situacao;
+
+export function PainelPage() {
+  const [mes, setMes] = useState(mesDeFechamento());
+  const [filtro, setFiltro] = useState<Filtro>('todas');
+  const [busca, setBusca] = useState('');
+  const [soQuemUsa, setSoQuemUsa] = useState(false);
+
+  const mesOk = /^\d{4}-\d{2}$/.test(mes);
+  const de = mesOk ? somarMeses(mes, -(JANELA - 1)) : '';
+  const { data, isLoading, error } = usePainel(de, mes);
+
+  const visiveis = useMemo(() => {
+    const termo = semAcento(busca.trim());
+    return (data?.empresas ?? []).filter((e) => {
+      if (termo && !semAcento(`${e.dominio_code} ${e.razao_social}`).includes(termo)) return false;
+      if (soQuemUsa && !Object.values(e.meses).some((m) => m.extratos.length)) return false;
+      return true;
+    });
+  }, [data, busca, soQuemUsa]);
+
+  const contagem = useMemo(() => {
+    const c = Object.fromEntries(ORDEM_SITUACOES.map((s) => [s, 0])) as Record<Situacao, number>;
+    for (const e of visiveis) {
+      const s = e.meses[mes]?.situacao;
+      if (s) c[s] += 1;
+    }
+    return c;
+  }, [visiveis, mes]);
+
+  const linhas = filtro === 'todas' ? visiveis : visiveis.filter((e) => e.meses[mes]?.situacao === filtro);
+  const prontas = contagem.na_pasta;
+
+  return (
+    <section className="space-y-6">
+      <PageHeader
+        titulo="Painel do mês"
+        descricao="Quem já classificou, quem ainda tem lançamentos a classificar, quem não mandou o extrato e se o arquivo do Domínio já está na pasta da Conferência Contábil."
+      />
+
+      <div className="card space-y-4 p-5 text-sm">
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="flex flex-col">
+            <span className="field-label">Mês</span>
+            <input type="month" className="input h-9 w-48 pr-2.5" value={mes} onChange={(e) => setMes(e.target.value)} />
+          </label>
+          <label className="flex flex-col">
+            <span className="field-label">Empresa</span>
+            <input
+              type="search"
+              className="input h-9 min-w-[16rem]"
+              placeholder="Nome ou código no Domínio"
+              value={busca}
+              onChange={(e) => setBusca(e.target.value)}
+            />
+          </label>
+          <label
+            className="flex h-9 cursor-pointer items-center gap-2 rounded-xl px-2 text-slate-600 transition-colors hover:bg-brand-50"
+            title="Esconde as empresas que não mandaram nenhum extrato nos 6 meses da tabela"
+          >
+            <input type="checkbox" checked={soQuemUsa} onChange={(e) => setSoQuemUsa(e.target.checked)} />
+            Só empresas com extrato nos últimos 6 meses
+          </label>
+        </div>
+
+        {data && (
+          <div className="space-y-2">
+            <p className="text-slate-600">
+              <span className="font-semibold text-slate-800">{prontas}</span> de {visiveis.length} empresas com{' '}
+              {nomeMes(mes)} preenchido 100% e o arquivo na pasta.
+            </p>
+            <BarraProgresso feito={prontas} total={visiveis.length} rotulo="Empresas com o mês pronto" />
+          </div>
+        )}
+
+        <Segmented<Filtro>
+          label="Filtrar empresas pela situação no mês"
+          value={filtro}
+          onChange={setFiltro}
+          className="flex-wrap"
+          options={[
+            { value: 'todas', label: 'Todas', count: visiveis.length },
+            ...ORDEM_SITUACOES.map((s) => ({ value: s, label: SITUACOES[s].rotulo, count: contagem[s] })),
+          ]}
+        />
+      </div>
+
+      <div className="card overflow-x-auto">
+        {!mesOk ? (
+          <Vazio icone={<IconPainel className="h-6 w-6" />} titulo="Escolha o mês" texto="A situação de cada empresa aparece aqui." />
+        ) : isLoading ? (
+          <CarregandoLinhas linhas={8} className="p-5" />
+        ) : error ? (
+          <ErroCarregar erro={error} className="m-5" />
+        ) : !linhas.length ? (
+          <Vazio
+            icone={<IconPainel className="h-6 w-6" />}
+            titulo="Nenhuma empresa nesse filtro"
+            texto="Troque a situação, o mês ou a busca."
+          />
+        ) : (
+          <table className="w-full text-sm">
+            <thead className="border-b border-slate-200 bg-slate-50/80 text-left text-[11px] uppercase text-slate-500">
+              <tr>
+                <th className="px-4 py-2">Empresa</th>
+                <th className="px-4 py-2">{rotuloMes(mes)}</th>
+                <th className="px-4 py-2">Extratos do mês</th>
+                <th className="px-4 py-2">Últimos {JANELA} meses</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {linhas.map((e) => (
+                <LinhaEmpresa key={e.client_id} empresa={e} mes={mes} meses={data?.meses ?? []} onMes={setMes} />
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      <ChavePastaCard />
+    </section>
+  );
+}
+
+function LinhaEmpresa({
+  empresa,
+  mes,
+  meses,
+  onMes,
+}: {
+  empresa: EmpresaPainel;
+  mes: string;
+  meses: string[];
+  onMes: (m: string) => void;
+}) {
+  const doMes = empresa.meses[mes];
+  if (!doMes) return null;
+  const cfg = SITUACOES[doMes.situacao];
+  return (
+    <tr className="align-top">
+      <td className="px-4 py-3">
+        <p className="font-medium text-slate-800">{empresa.razao_social}</p>
+        <p className="font-mono text-[11px] text-slate-500">Domínio {empresa.dominio_code}</p>
+      </td>
+      <td className="px-4 py-3">
+        <span className={`chip chip-dot ${cfg.chip}`}>{doMes.texto}</span>
+      </td>
+      <td className="px-4 py-3">
+        {doMes.extratos.length ? (
+          <ul className="space-y-2">
+            {doMes.extratos.map((x) => (
+              <ExtratoDoMes key={x.statement_id} x={x} />
+            ))}
+          </ul>
+        ) : (
+          <span className="text-xs text-slate-400">Nenhum extrato importado nem enviado para classificar.</span>
+        )}
+      </td>
+      <td className="px-4 py-3">
+        <div className="flex gap-1" role="list" aria-label={`Situação de ${empresa.razao_social} nos últimos meses`}>
+          {meses.map((m) => {
+            const s = empresa.meses[m];
+            if (!s) return null;
+            return (
+              <button
+                key={m}
+                type="button"
+                role="listitem"
+                onClick={() => onMes(m)}
+                title={`${rotuloMes(m)}: ${s.texto}`}
+                aria-label={`${rotuloMes(m)}: ${s.texto}`}
+                className={`h-5 w-5 rounded-[4px] ring-offset-1 transition-transform hover:scale-110 ${SITUACOES[s.situacao].ponto} ${
+                  m === mes ? 'ring-2 ring-slate-700' : ''
+                }`}
+              />
+            );
+          })}
+        </div>
+        <p className="mt-1 text-[10px] text-slate-400">
+          {meses.length ? `${rotuloMes(meses[0]!)} → ${rotuloMes(meses[meses.length - 1]!)}` : ''}
+        </p>
+      </td>
+    </tr>
+  );
+}
+
+function ExtratoDoMes({ x }: { x: ExtratoPainel }) {
+  const classificando = x.status === 'classificacao' && x.ativos > 0;
+  return (
+    <li className="min-w-[16rem]">
+      <div className="flex items-baseline justify-between gap-3">
+        <Link to={destinoDoExtrato(x)} className="truncate font-medium text-brand-700 hover:underline" title={x.arquivo_nome}>
+          {x.arquivo_nome}
+        </Link>
+        {x.banco_conta_contabil && <span className="shrink-0 font-mono text-[11px] text-slate-500">conta {x.banco_conta_contabil}</span>}
+      </div>
+      <p className="text-xs text-slate-600">
+        <span className={`mr-1 inline-block h-2 w-2 rounded-full ${SITUACOES[x.etapa.situacao].ponto}`} />
+        {x.etapa.texto}
+      </p>
+      {classificando && (
+        <BarraProgresso
+          className="mt-1"
+          feito={x.ativos - x.sem_classificacao}
+          total={x.ativos}
+          rotulo={`${x.ativos - x.sem_classificacao} de ${x.ativos} lançamentos classificados`}
+        />
+      )}
+      {x.na_pasta_em && (
+        <p className="mt-0.5 text-[11px] text-slate-500" title={x.na_pasta_nome ?? undefined}>
+          Na pasta: {x.na_pasta_nome} · {x.na_pasta_pc} · {dataHora(x.na_pasta_em)}
+        </p>
+      )}
+    </li>
+  );
+}
+
+/** A chave que os PCs da Conferência Contábil usam pra levar o arquivo para a pasta. */
+function ChavePastaCard() {
+  const toast = useToast();
+  const { data } = useChavePasta();
+  const gerar = useGerarChavePasta();
+  const [confirmar, setConfirmar] = useState(false);
+  const [nova, setNova] = useState<string | null>(null);
+  const chave = data?.chave ?? null;
+
+  const gerarAgora = () =>
+    gerar.mutate(undefined, {
+      onSuccess: (r) => {
+        setNova(r.valor);
+        setConfirmar(false);
+      },
+      onError: (e) => toast({ tipo: 'erro', texto: 'Não consegui gerar a chave', detalhe: (e as Error).message }),
+    });
+
+  const copiar = async () => {
+    if (!nova) return;
+    try {
+      await navigator.clipboard.writeText(nova);
+      toast({ texto: 'Chave copiada', detalhe: 'Cole no "Configurar Facility.bat" da Conferência Contábil.' });
+    } catch {
+      toast({ tipo: 'erro', texto: 'Não consegui copiar', detalhe: 'Selecione a chave e copie com Ctrl+C.' });
+    }
+  };
+
+  return (
+    <div className="card space-y-3 p-5 text-sm">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="max-w-2xl">
+          <h2 className="flex items-center gap-2 font-semibold text-slate-800">
+            <IconChave className="h-4 w-4 text-brand-600" /> Pasta do Domínio (Conferência Contábil)
+          </h2>
+          <p className="mt-1 text-slate-500">
+            Qualquer PC que abrir a Conferência Contábil traz sozinho os arquivos gerados para a pasta{' '}
+            <span className="font-medium text-slate-700">Extratos do Facility</span>. Ele usa esta chave, que só serve para
+            baixar os arquivos do Domínio.
+          </p>
+          <p className="mt-2 text-slate-600">
+            {!chave
+              ? 'Nenhuma chave gerada ainda.'
+              : chave.ultimo_uso_em
+                ? `Última busca: ${chave.ultimo_pc ?? 'PC'} em ${dataHora(chave.ultimo_uso_em)}.`
+                : `Chave gerada em ${dataHora(chave.criada_em)} — nenhum PC buscou ainda.`}
+          </p>
+        </div>
+        {data?.admin && (
+          <button
+            type="button"
+            className={chave ? 'btn btn-ghost btn-sm' : 'btn btn-primary btn-sm'}
+            onClick={() => (chave ? setConfirmar(true) : gerarAgora())}
+            disabled={gerar.isPending}
+          >
+            {chave ? 'Gerar chave nova' : 'Gerar chave'}
+          </button>
+        )}
+      </div>
+
+      {nova && (
+        <div className="alert alert-warn space-y-2">
+          <p>
+            Copie agora — a chave não aparece de novo. Na pasta <b>Sistema Conferência Contábil</b>, abra{' '}
+            <b>Configurar Facility.bat</b> e cole. Vale para todos os PCs.
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <input readOnly className="input h-9 min-w-[22rem] flex-1 font-mono text-xs" value={nova} onFocus={(e) => e.target.select()} />
+            <button type="button" className="btn btn-primary btn-sm" onClick={copiar}>
+              <IconCopiar className="h-4 w-4" /> Copiar
+            </button>
+          </div>
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={confirmar}
+        title="Gerar chave nova?"
+        message="A chave atual deixa de valer na hora: os PCs só voltam a buscar os arquivos depois que a nova for colada no Configurar Facility.bat."
+        confirmLabel="Gerar chave nova"
+        busyLabel="Gerando…"
+        busy={gerar.isPending}
+        onConfirm={gerarAgora}
+        onCancel={() => setConfirmar(false)}
+      />
+    </div>
+  );
+}

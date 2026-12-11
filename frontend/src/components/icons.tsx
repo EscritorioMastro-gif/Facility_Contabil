@@ -20,6 +20,18 @@ function Base({ children, ...props }: IconProps & { children: React.ReactNode })
   );
 }
 
+/** Painel do mês — quadros de situação. */
+export function IconPainel(props: IconProps) {
+  return (
+    <Base {...props}>
+      <rect x="4" y="4" width="7" height="9" rx="1.5" />
+      <rect x="13" y="4" width="7" height="5" rx="1.5" />
+      <rect x="13" y="11" width="7" height="9" rx="1.5" />
+      <rect x="4" y="15" width="7" height="5" rx="1.5" />
+    </Base>
+  );
+}
+
 /** Cadeado — módulo bloqueado pro login. */
 export function IconCadeado(props: IconProps) {
   return (

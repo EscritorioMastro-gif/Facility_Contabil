@@ -1,0 +1,240 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import express from 'express';
+import request from 'supertest';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { hashChavePasta, painelRouter } from './router.js';
+import { limitePasta, pastaRouter } from './pasta.js';
+import { errorHandler } from '../middleware/error.js';
+import { makeFakeSupabase, type FakeOp } from '../test/fakeSupabase.js';
+
+const ESC = 'aaaaaaaa-0000-0000-0000-000000000001';
+const EU = 'aaaaaaaa-0000-0000-0000-000000000002';
+const A = 'c0000000-0000-0000-0000-00000000000a';
+const B = 'c0000000-0000-0000-0000-00000000000b';
+const E1 = 'e0000000-0000-0000-0000-000000000001';
+const E_OUTRO = 'e0000000-0000-0000-0000-000000000009';
+const CHAVE = 'fpc_chave-de-teste-com-tamanho-suficiente-123';
+
+const filtro = (op: FakeOp, col: string) => op.filters.find(([c]) => c === col)?.[1];
+
+const extrato = (p: Record<string, unknown>) => ({
+  statement_id: 's1',
+  client_id: A,
+  competencia: '2026-11',
+  status: 'gerado',
+  origem_modulo: 'classificacao',
+  banco_conta_contabil: '10002',
+  arquivo_nome: 'itau.ofx',
+  period_start: '2026-11-01',
+  period_end: '2026-11-30',
+  ativos: 10,
+  sem_classificacao: 0,
+  sem_conta: 0,
+  classificacao_alterada_em: null,
+  sistema_alterou_em: null,
+  gerado_em: '2026-12-02T10:00:00+00:00',
+  arquivo: '(105) Dominio 11-2026.txt',
+  na_pasta_em: null,
+  na_pasta_pc: null,
+  na_pasta_nome: null,
+  ...p,
+});
+
+function montar(opts: { admin?: boolean } = {}) {
+  const chaves: Array<Record<string, unknown>> = [];
+  const marcados: Array<Record<string, unknown>> = [];
+  const banco = makeFakeSupabase(
+    (op) => {
+      if (op.table === 'clients') {
+        return {
+          data: [
+            { id: A, razao_social: 'ALFA MODAS LTDA', dominio_code: '105' },
+            { id: B, razao_social: 'BETA COMERCIO LTDA', dominio_code: '20' },
+          ],
+          error: null,
+        };
+      }
+      if (op.table === 'pasta_chaves') {
+        if (op.verb === 'upsert') {
+          chaves.splice(0, chaves.length, { ...(op.payload as object) });
+          return { data: { criada_em: '2026-12-11T10:00:00Z', ultimo_uso_em: null, ultimo_pc: null }, error: null };
+        }
+        if (op.verb === 'update') {
+          Object.assign(chaves[0] ?? {}, op.payload);
+          return { data: null, error: null };
+        }
+        const hash = filtro(op, 'chave_hash');
+        if (hash !== undefined) {
+          return { data: hash === hashChavePasta(CHAVE) ? { owner_id: ESC } : null, error: null };
+        }
+        return { data: chaves[0] ? { criada_em: chaves[0].criada_em, ultimo_uso_em: null, ultimo_pc: null } : null, error: null };
+      }
+      if (op.table === 'export_files') {
+        const dele = filtro(op, 'id') === E1 && filtro(op, 'owner_id') === ESC;
+        if (op.verb === 'update') {
+          if (dele) marcados.push({ ...(op.payload as object) });
+          return { data: dele ? [{ id: E1 }] : [], error: null };
+        }
+        return { data: dele ? { id: E1, storage_path: 'esc/s1/a.txt', conteudo_sha256: 'abc123' } : null, error: null };
+      }
+      return { data: null, error: null };
+    },
+    (op) =>
+      op.action === 'download' && op.path === 'esc/s1/a.txt'
+        ? { data: new Blob([Buffer.from('01000010511222333000144\r\n', 'latin1')]), error: null }
+        : { data: null, error: { message: 'not found' } },
+    (op) => {
+      if (op.fn === 'sou_admin_do_escritorio') return { data: opts.admin ?? true, error: null };
+      if (op.fn === 'painel_extratos') {
+        return {
+          data: [
+            extrato({}),
+            extrato({ statement_id: 's2', status: 'classificacao', sem_classificacao: 3, gerado_em: null, arquivo: null }),
+            extrato({ statement_id: 's3', client_id: B, competencia: '2026-10', na_pasta_em: '2026-12-02T11:00:00Z' }),
+          ],
+          error: null,
+        };
+      }
+      if (op.fn === 'pasta_pendentes') {
+        return {
+          data: [
+            {
+              export_id: E1,
+              statement_id: 's1',
+              client_id: A,
+              razao_social: 'ALFA MODAS LTDA',
+              dominio_code: '105',
+              competencia: '2026-11',
+              banco_conta_contabil: '10002',
+              period_start: '2026-11-01',
+              period_end: '2026-11-30',
+              filename: '(105) Dominio 11-2026.txt',
+              storage_path: 'esc/s1/a.txt',
+              sha256: 'abc123',
+              gerado_em: '2026-12-02T10:00:00Z',
+              extratos_no_mes: 2,
+              mesma_conta_no_mes: 1,
+            },
+          ],
+          error: null,
+        };
+      }
+      return { data: null, error: null };
+    },
+  );
+
+  const app = express();
+  app.use(express.json());
+  app.use('/painel', (req, _res, next) => {
+    req.auth = { userId: EU, email: 'eu@escritorio.com', token: 't' };
+    req.escritorioId = ESC;
+    req.supabase = banco.client;
+    req.supabaseAdmin = banco.client as unknown as SupabaseClient;
+    next();
+  }, painelRouter);
+  app.use('/pasta-pc', (req, _res, next) => {
+    req.supabaseAdmin = banco.client as unknown as SupabaseClient;
+    next();
+  }, pastaRouter);
+  app.use(errorHandler);
+  return { app, banco, chaves, marcados };
+}
+
+beforeEach(() => limitePasta.limpar());
+
+describe('GET /painel', () => {
+  it('todas as empresas ativas × meses, com a situação de cada uma', async () => {
+    const { app, banco } = montar();
+    const res = await request(app).get('/painel?de=2026-10&ate=2026-11');
+    expect(res.status).toBe(200);
+    expect(res.body.meses).toEqual(['2026-10', '2026-11']);
+    expect(banco.rpcOps).toContainEqual({ fn: 'painel_extratos', args: { p_de: '2026-10-01', p_ate: '2026-11-01' } });
+    const [alfa, beta] = res.body.empresas;
+    expect(alfa.meses['2026-11']).toMatchObject({ situacao: 'classificando', texto: 'Faltam 3 lançamentos a classificar' });
+    expect(alfa.meses['2026-11'].extratos).toHaveLength(2);
+    expect(alfa.meses['2026-10']).toMatchObject({ situacao: 'pendente' });
+    expect(beta.meses['2026-10']).toMatchObject({ situacao: 'na_pasta', texto: 'Preenchido 100% — arquivo na pasta' });
+    expect(beta.meses['2026-11']).toMatchObject({ situacao: 'pendente' });
+  });
+
+  it('recusa mês inválido, invertido ou período grande demais', async () => {
+    const { app } = montar();
+    expect((await request(app).get('/painel?de=2026-13&ate=2026-11')).status).toBe(400);
+    expect((await request(app).get('/painel?de=2026-11&ate=2026-10')).status).toBe(400);
+    expect((await request(app).get('/painel?de=2025-01&ate=2026-11')).status).toBe(400);
+  });
+});
+
+describe('chave da pasta', () => {
+  it('quem administra gera; o banco guarda só o hash; a chave aparece uma vez', async () => {
+    const { app, chaves } = montar();
+    const res = await request(app).post('/painel/chave');
+    expect(res.status).toBe(201);
+    expect(res.body.valor).toMatch(/^fpc_[A-Za-z0-9_-]{43}$/);
+    expect(chaves[0]).toMatchObject({ owner_id: ESC, chave_hash: hashChavePasta(res.body.valor), criada_por: EU });
+    expect(JSON.stringify(chaves)).not.toContain(res.body.valor);
+
+    const info = await request(app).get('/painel/chave');
+    expect(info.body).toEqual({ chave: { criada_em: expect.any(String), ultimo_uso_em: null, ultimo_pc: null }, admin: true });
+  });
+
+  it('quem não administra não gera', async () => {
+    const { app, chaves } = montar({ admin: false });
+    expect((await request(app).post('/painel/chave')).status).toBe(403);
+    expect(chaves).toHaveLength(0);
+  });
+});
+
+describe('/pasta-pc (o PC da Conferência Contábil)', () => {
+  it('sem chave ou com chave errada: 401', async () => {
+    const { app } = montar();
+    expect((await request(app).get('/pasta-pc/pendentes?desde=2026-10')).status).toBe(401);
+    const errada = await request(app)
+      .get('/pasta-pc/pendentes?desde=2026-10')
+      .set('X-Chave-Pasta', 'fpc_outra-chave-qualquer-com-tamanho-123');
+    expect(errada.status).toBe(401);
+    expect(errada.body.error).toMatch(/Configurar Facility/);
+  });
+
+  it('lista o que falta com o nome da pasta e anota o PC', async () => {
+    const { app, banco, chaves } = montar();
+    chaves.push({ owner_id: ESC });
+    const res = await request(app)
+      .get('/pasta-pc/pendentes?desde=2026-10')
+      .set('X-Chave-Pasta', CHAVE)
+      .set('X-PC', 'DESKTOP-KTUUCTC');
+    expect(res.status).toBe(200);
+    expect(banco.rpcOps).toContainEqual({ fn: 'pasta_pendentes', args: { p_owner: ESC, p_desde: '2026-10-01' } });
+    expect(res.body.arquivos).toEqual([
+      expect.objectContaining({ id: E1, nome: '(105) Dominio 11-2026 ALFA - conta 10002.txt', sha256: 'abc123' }),
+    ]);
+    expect(chaves[0]).toMatchObject({ ultimo_pc: 'DESKTOP-KTUUCTC', ultimo_uso_em: expect.any(String) });
+  });
+
+  it('baixa o arquivo do escritório da chave e marca como gravado', async () => {
+    const { app, marcados } = montar();
+    const arq = await request(app).get(`/pasta-pc/arquivos/${E1}`).set('X-Chave-Pasta', CHAVE).buffer(true);
+    expect(arq.status).toBe(200);
+    expect(arq.headers['x-export-sha256']).toBe('abc123');
+    expect(String(arq.text ?? arq.body)).toContain('01000010511222333000144');
+
+    const ok = await request(app)
+      .post(`/pasta-pc/arquivos/${E1}/na-pasta`)
+      .set('X-Chave-Pasta', CHAVE)
+      .set('X-PC', 'PC/ESC*1')
+      .send({ nome: '(105) Dominio 11-2026 ALFA.txt' });
+    expect(ok.status).toBe(204);
+    expect(marcados).toEqual([
+      { na_pasta_em: expect.any(String), na_pasta_pc: 'PCESC1', na_pasta_nome: '(105) Dominio 11-2026 ALFA.txt' },
+    ]);
+  });
+
+  it('arquivo de outro escritório ou id inválido: não acha', async () => {
+    const { app } = montar();
+    expect((await request(app).get(`/pasta-pc/arquivos/${E_OUTRO}`).set('X-Chave-Pasta', CHAVE)).status).toBe(404);
+    expect(
+      (await request(app).post(`/pasta-pc/arquivos/${E_OUTRO}/na-pasta`).set('X-Chave-Pasta', CHAVE).send({ nome: 'x.txt' })).status,
+    ).toBe(404);
+    expect((await request(app).get('/pasta-pc/arquivos/abc').set('X-Chave-Pasta', CHAVE)).status).toBe(400);
+  });
+});

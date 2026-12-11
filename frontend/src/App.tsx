@@ -16,6 +16,7 @@ import { ClassificacaoHistoricoPage } from '@/features/classificacao/Classificac
 import { CategoriasPage } from '@/features/classificacao/CategoriasPage';
 import { ListaGeralPage } from '@/features/classificacao/ListaGeralPage';
 import { DashboardPage } from '@/features/classificacao/DashboardPage';
+import { PainelPage } from '@/features/painel/PainelPage';
 import { EquipePage } from '@/features/equipe/EquipePage';
 import { ConferenciaShopeePage } from '@/features/marketplaces/ConferenciaShopeePage';
 import { TarifasShopeePage } from '@/features/marketplaces/TarifasShopeePage';
@@ -42,6 +43,7 @@ export function App() {
         }
       >
         <Route index element={<HubPage />} />
+        <Route path="/painel" element={<SoEscritorio><PainelPage /></SoEscritorio>} />
         <Route path="/clientes" element={<SoEscritorio><ClientsPage /></SoEscritorio>} />
         <Route path="/equipe" element={<SoEscritorio><EquipePage /></SoEscritorio>} />
         <Route path="/memoria" element={<SoEscritorio><MemoriaPage /></SoEscritorio>} />

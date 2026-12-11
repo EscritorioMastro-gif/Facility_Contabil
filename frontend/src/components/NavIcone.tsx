@@ -9,6 +9,7 @@ import {
   IconImportacao,
   IconLista,
   IconMemoria,
+  IconPainel,
   IconPlanilha,
   IconSacola,
   IconUpload,
@@ -17,6 +18,7 @@ import {
 type Icone = ComponentType<SVGProps<SVGSVGElement>>;
 
 const ICONE_MODULO: Record<string, Icone> = {
+  painel: IconPainel,
   cadastros: IconCadastros,
   importacao: IconImportacao,
   classificacao: IconClassificacao,
@@ -24,6 +26,7 @@ const ICONE_MODULO: Record<string, Icone> = {
 };
 
 const ICONE_ITEM: Record<IconeNav, Icone> = {
+  painel: IconPainel,
   clientes: IconCadastros,
   equipe: IconEquipe,
   importar: IconUpload,

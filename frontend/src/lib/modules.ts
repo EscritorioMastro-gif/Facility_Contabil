@@ -2,6 +2,7 @@ import type { Papel } from '@/auth/authContext';
 
 /** Ícone de cada item (nome resolvido em components/Sidebar e na paleta de comandos). */
 export type IconeNav =
+  | 'painel'
   | 'clientes'
   | 'equipe'
   | 'importar'
@@ -41,6 +42,20 @@ export type ModuleDef = {
 };
 
 export const MODULES: ModuleDef[] = [
+  {
+    // acima de Cadastros (pedido de 2026-12-11): a situação de cada empresa no mês
+    id: 'painel',
+    label: 'Painel',
+    description:
+      'Todas as empresas no mês: quem já classificou, quem falta classificar, quem não mandou o extrato e se o arquivo do Domínio já está na pasta da Conferência Contábil.',
+    resumo: 'Situação de cada empresa no mês e o arquivo do Domínio na pasta.',
+    home: '/painel',
+    match: (p) => p.startsWith('/painel'),
+    nav: [
+      { to: '/painel', label: 'Painel do mês', icone: 'painel', descricao: 'Quem classificou, quem falta e o arquivo na pasta' },
+    ],
+    soEscritorio: true,
+  },
   {
     id: 'cadastros',
     label: 'Cadastros',

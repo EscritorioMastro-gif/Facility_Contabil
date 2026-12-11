@@ -14,6 +14,8 @@ import { portalClientesRouter } from '../portal/clientes.js';
 import { portalExtratosRouter } from '../portal/extratos.js';
 import { portalClassificacoesRouter } from '../portal/classificacoes.js';
 import { equipeRouter } from '../equipe/router.js';
+import { painelRouter } from '../painel/router.js';
+import { pastaRouter } from '../painel/pasta.js';
 import { exigirEscritorio } from '../lib/escritorio.js';
 import { porPapel, soEscritorio } from './papel.js';
 
@@ -78,3 +80,8 @@ apiRouter.use(
 );
 apiRouter.use('/acessos', requireAuth, soEscritorio, exigirEscritorio, soEmPost(limiteConvites), json, acessosRouter);
 apiRouter.use('/equipe', requireAuth, soEscritorio, exigirEscritorio, soEmPost(limiteConvites), json, equipeRouter);
+// Painel do mês (todas as empresas × meses) — painel/router.ts
+apiRouter.use('/painel', requireAuth, soEscritorio, exigirEscritorio, json, painelRouter);
+// os PCs da Conferência Contábil levam o arquivo do Domínio para a pasta, com a
+// chave do escritório (sem login de usuário) — painel/pasta.ts
+apiRouter.use('/pasta-pc', pastaRouter);
