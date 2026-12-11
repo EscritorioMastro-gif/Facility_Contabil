@@ -49,6 +49,8 @@ export type Etapa = { situacao: Situacao; texto: string; faltam: number };
 
 /** Começo do auto_motivo quando o sistema puxou mas o arquivo não saiu (gerarSozinho.ts). */
 export const FALHOU_SOZINHO = 'Não gerou sozinho:';
+/** Começo do auto_motivo quando o sistema puxou sozinho para a Importação porque falta a conta de alguma classificação. */
+export const PUXADO_SOZINHO = 'Puxado sozinho:';
 
 const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
 const depois = (a: string | null, b: string | null) => !!a && !!b && Date.parse(a) > Date.parse(b);
@@ -72,13 +74,17 @@ export function etapaDoExtrato(e: ExtratoPainel): Etapa {
   }
   if (e.status === 'revisao') {
     // motivo da Classificação (ex.: classificação sem conta) já não vale aqui; só a falha ao gerar sozinho
+    // e o "puxado sozinho" (diz de quais classificações falta a conta, enquanto faltar)
     const falhou = e.auto_motivo?.startsWith(FALHOU_SOZINHO) ? e.auto_motivo : null;
+    const puxado = e.auto_motivo?.startsWith(PUXADO_SOZINHO) ? e.auto_motivo.slice(PUXADO_SOZINHO.length).trim() : null;
     return {
       situacao: 'falta_gerar',
       texto: falhou
         ? `Na Importação — ${falhou}`
         : e.sem_conta > 0
-          ? `Na Importação — ${plural(e.sem_conta, 'lançamento', 'lançamentos')} sem conta`
+          ? puxado
+            ? `Na Importação (o sistema puxou sozinho) — ${puxado}`
+            : `Na Importação — ${plural(e.sem_conta, 'lançamento', 'lançamentos')} sem conta`
           : 'Na Importação — pronto para gerar',
       faltam: 0,
     };

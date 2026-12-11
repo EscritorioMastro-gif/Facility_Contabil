@@ -259,29 +259,41 @@ function ExtratoDoMes({ x }: { x: ExtratoPainel }) {
         </p>
       )}
       <div className="mt-1.5 flex flex-wrap gap-2">
-        {/* classificado 100% e não gerou sozinho: vai direto pôr as contas (2026-12-11: "pra eu ir pra colocar as contas?") */}
+        {/* classificado 100% e o sistema não conseguiu puxar sozinho (falta escolher a conta do banco) */}
         {classificando && x.sem_classificacao === 0 && (
           <Link
             to={`/importar?puxar=${x.statement_id}`}
             className="btn-primary btn-sm"
-            title="Puxa este extrato para a Importação: as classificações que já têm conta vêm preenchidas, falta pôr a das outras"
+            title="Abre a Importação com este extrato: escolha a conta do banco e siga para as contas"
+          >
+            Puxar para a Importação
+            <IconSetaDireita className="h-3.5 w-3.5" />
+          </Link>
+        )}
+        {/* na Importação com lançamento sem conta (o sistema puxou sozinho): direto para os pendentes */}
+        {x.status === 'revisao' && x.sem_conta > 0 ? (
+          <Link
+            to={`/revisao/${x.statement_id}?aba=pendentes`}
+            className="btn-primary btn-sm"
+            title="Abre a Revisão das contas na aba Pendentes: ponha a conta do que falta e gere o arquivo"
           >
             Colocar as contas
             <IconSetaDireita className="h-3.5 w-3.5" />
           </Link>
+        ) : (
+          <Link
+            to={destinoDoExtrato(x)}
+            className="btn-ghost btn-sm"
+            title={
+              x.status === 'classificacao'
+                ? 'Ainda com o cliente: abre a classificação'
+                : 'Abre a Revisão das contas deste extrato na Importação'
+            }
+          >
+            {x.status === 'classificacao' ? 'Ver classificação' : 'Revisar lançamentos'}
+            <IconSetaDireita className="h-3.5 w-3.5" />
+          </Link>
         )}
-        <Link
-          to={destinoDoExtrato(x)}
-          className="btn-ghost btn-sm"
-          title={
-            x.status === 'classificacao'
-              ? 'Ainda com o cliente: abre a classificação, de onde se puxa para a Importação'
-              : 'Abre a Revisão das contas deste extrato na Importação'
-          }
-        >
-          {x.status === 'classificacao' ? 'Ver classificação' : 'Revisar lançamentos'}
-          <IconSetaDireita className="h-3.5 w-3.5" />
-        </Link>
       </div>
     </li>
   );
@@ -329,9 +341,9 @@ function ChavePastaCard() {
           </p>
           <p className="mt-1 text-slate-500">
             O arquivo também é <span className="font-medium text-slate-700">gerado sozinho</span> quando o cliente aprova o
-            extrato 100% classificado e cada classificação já tem conta de um mês gerado antes. Se faltar conta, o extrato
-            fica em “falta gerar” com o motivo: puxe para a Importação, ponha a conta e gere — no mês seguinte ele vai
-            sozinho.
+            extrato 100% classificado e cada classificação já tem conta de um mês gerado antes. Se faltar a conta de
+            alguma classificação, o sistema leva o extrato sozinho para a Importação, já com as contas que sabe: clique em
+            “Colocar as contas”, ponha a das que faltam e gere — no mês seguinte ele vai sozinho.
           </p>
           <p className="mt-2 text-slate-600">
             {!chave

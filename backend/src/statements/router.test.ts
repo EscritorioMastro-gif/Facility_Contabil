@@ -1130,7 +1130,7 @@ describe('PATCH /statements/:id/transactions', () => {
     const res = await request(app).patch('/statements/s1/transactions').send({ updates: [{ id: U1, conta_contabil: '187' }] });
     expect(res.status).toBe(200);
     expect(reabriu()).toHaveLength(1);
-    expect(reabriu()[0]!.filters).toEqual(expect.arrayContaining([['client_id', 'c1'], ['status', 'classificacao']]));
+    expect(reabriu()[0]!.filters).toEqual(expect.arrayContaining([['client_id', 'c1'], ['status', ['classificacao', 'revisao']]]));
     expect(reabriu()[0]!.notFilters).toEqual([{ col: 'auto_motivo', op: 'is', val: null }]);
   });
 

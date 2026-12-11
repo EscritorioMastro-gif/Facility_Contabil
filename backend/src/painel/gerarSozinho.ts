@@ -15,14 +15,22 @@
  *   - a conta da classificação no mês gerado mais recente em que ela apareceu;
  *   - nesse mês ela foi para mais de uma conta → a usada mais vezes; empate →
  *     segura;
- *   - classificação que nunca foi gerada com conta → segura.
- * Segurou = o extrato fica onde está, com o motivo (statements.auto_motivo),
- * que o Painel do mês mostra, e com as contas que o sistema já sabe gravadas
- * nos lançamentos (2026-12-11: antes o segurado ia para a Importação todo em
- * branco); os lançamentos das classificações que faltam ficam sem conta. O
- * escritório puxa à mão, põe a conta só nos pendentes, gera — e no mês
- * seguinte a classificação já tem conta. Salvar lançamentos num extrato já
- * gerado do cliente faz o segurado ser tentado de novo (statements/router.ts).
+ *   - classificação que nunca foi gerada com conta → falta a conta dela.
+ * Faltou conta = o sistema PUXA SOZINHO o extrato para a Importação (pedido de
+ * 2026-12-11: "precisa puxar da classificação para a importação? faça
+ * automático"), com o cabeçalho da última vez, as contas que ele sabe e o
+ * código de histórico em todos os lançamentos; só os das classificações que
+ * faltam ficam sem conta (auto_motivo = "Puxado sozinho: falta a conta de…",
+ * que o Painel mostra). O escritório põe essas contas e gera — e no mês
+ * seguinte a classificação já tem conta. Enquanto ele não gera, o puxado é
+ * tentado de novo quando o cliente ganha conta nova (outro mês gerado ou
+ * salvo): o que estiver em branco e já tiver conta é preenchido, e sem nada em
+ * branco o arquivo sai sozinho. O que o escritório já digitou não é mexido.
+ * Segura no Classificações (sem puxar) só o que precisa de escolha na mão: a
+ * conta do banco (conta bancária nova, cliente de vários bancos, sem conta no
+ * cadastro) ou a transferência com o outro banco sem conta — o motivo fica no
+ * Painel, com as contas conhecidas já gravadas. Salvar lançamentos num extrato
+ * já gerado do cliente faz esses serem tentados de novo (statements/router.ts).
  *
  * O resto do cabeçalho é o da última vez do mesmo cliente (de preferência da
  * mesma conta bancária): conta do banco, códigos de histórico, lote e o modo
@@ -43,7 +51,7 @@ import { HttpError } from '../lib/httpError.js';
 import { lerTodas, mapPgrstError } from '../lib/pgrst.js';
 import { logger } from '../lib/logger.js';
 import { contasDasTransferencias, gerarArquivoDominio } from '../statements/gerarArquivo.js';
-import { FALHOU_SOZINHO } from './situacao.js';
+import { FALHOU_SOZINHO, PUXADO_SOZINHO } from './situacao.js';
 
 // --------------------------------------------------------------------------- #
 // regra da conta (pura)
@@ -140,31 +148,28 @@ export function contasPelaClassificacao(
 
 const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
 
-/** O texto que o Painel do mês mostra no extrato segurado por falta de conta. */
-export function motivoDasFaltas(faltam: Falta[]): string {
-  const novas = faltam.filter((f) => !f.contas.length);
-  const varias = faltam.filter((f) => f.contas.length);
-  const partes: string[] = [];
-  if (novas.length) {
-    partes.push(
-      `Classificação ainda sem conta: ${novas.map((f) => `${f.nome} (${plural(f.lancamentos, 'lançamento', 'lançamentos')})`).join(', ')}`,
-    );
-  }
-  if (varias.length) {
-    partes.push(
-      `Classificação dividida por igual entre contas no último mês gerado: ${varias
-        .map((f) => `${f.nome} (${plural(f.lancamentos, 'lançamento', 'lançamentos')}; contas ${f.contas.join(' e ')})`)
-        .join(', ')}`,
-    );
-  }
-  return `${partes.join('. ')}. ${FECHO_MOTIVO}`.slice(0, 1000);
+/** O texto que o Painel do mês mostra no extrato que o sistema puxou sozinho por falta de conta. */
+export function motivoDoPuxado(faltam: Falta[]): string {
+  const itens = faltam.map((f) =>
+    f.contas.length
+      ? `${f.nome} (${plural(f.lancamentos, 'lançamento', 'lançamentos')}; no último mês gerado dividida por igual entre as contas ${f.contas.join(' e ')})`
+      : `${f.nome} (${plural(f.lancamentos, 'lançamento', 'lançamentos')})`,
+  );
+  const oQue = itens.length ? `falta a conta de ${itens.join(', ')}` : 'há lançamentos sem conta';
+  return `${PUXADO_SOZINHO} ${oQue}. ${FECHO_PUXADO}`.slice(0, 1000);
 }
 
-/** Fim do motivo: as outras classificações já estão com a conta nos lançamentos. */
-export const FECHO_MOTIVO =
-  'Puxe para a Importação: as outras classificações já vêm com a conta — ponha só a destas, e nos próximos meses vai sozinho.';
-/** Fim do motivo de antes de 2026-12-11, quando o segurado não guardava conta nenhuma: tenta de novo, para preencher. */
-const FECHO_ANTIGO = 'Puxe para a Importação e ponha a conta: nos próximos meses vai sozinho.';
+const FECHO_PUXADO = 'As outras classificações já vieram com a conta: ponha a destas e gere — nos próximos meses vai sozinho.';
+
+/**
+ * Fins do motivo de quando faltar conta SEGURAVA o extrato no Classificações
+ * (antes de 2026-12-11 sem conta nenhuma; depois com as conhecidas): tenta de
+ * novo uma vez, e agora ele é puxado sozinho.
+ */
+const FECHOS_DO_SEGURADO = [
+  'Puxe para a Importação e ponha a conta: nos próximos meses vai sozinho.',
+  'Puxe para a Importação: as outras classificações já vêm com a conta — ponha só a destas, e nos próximos meses vai sozinho.',
+];
 
 // --------------------------------------------------------------------------- #
 // cabeçalho (conta do banco etc.) pela última vez do cliente (pura)
@@ -270,8 +275,8 @@ export function jaTentouSemMudanca(x: ExtratoAuto, ultimoArquivoDoEscritorio: st
   if (!x.auto_tentado_em) return false;
   // segurado por uma regra que saiu (ordem dos meses / saldo): tenta de novo
   if (REGRAS_QUE_SAIRAM.some((r) => (x.auto_motivo ?? '').startsWith(r))) return false;
-  // segurado antes de guardar as contas conhecidas: tenta de novo, para preencher
-  if ((x.auto_motivo ?? '').includes(FECHO_ANTIGO)) return false;
+  // segurado por falta de conta (antes de puxar sozinho): tenta de novo, para puxar
+  if (FECHOS_DO_SEGURADO.some((f) => (x.auto_motivo ?? '').includes(f))) return false;
   const mudancas = [x.aprovado_em, x.classificacao_alterada_em, x.sistema_alterou_em, ultimoArquivoDoEscritorio].filter(
     (v): v is string => !!v,
   );
@@ -290,9 +295,9 @@ const COLS_LINHA =
 /** Ids por pedido no `.in()` (a lista vai na URL). */
 const IDS_POR_PEDIDO = 100;
 
-export type ResultadoVarredura = { gerados: string[]; segurados: string[] };
+export type ResultadoVarredura = { gerados: string[]; puxados: string[]; segurados: string[] };
 
-type Resultado = 'gerado' | 'segurado' | 'nao_pronto';
+type Resultado = 'gerado' | 'puxado' | 'segurado' | 'nao_pronto';
 
 async function segurar(
   admin: SupabaseClient,
@@ -333,9 +338,10 @@ async function lerHistorico(admin: SupabaseClient, escritorioId: string, clientI
 }
 
 /**
- * Extrato segurado: grava já as contas que o sistema sabe (pela classificação)
- * e tira a conta dos lançamentos das classificações que faltam — puxado para a
- * Importação, só esses ficam pendentes. Não segura nada por erro aqui: o motivo
+ * Extrato puxado ou segurado por falta de conta: grava já as contas que o
+ * sistema sabe (pela classificação), tira a conta dos lançamentos das
+ * classificações que faltam e põe o código de histórico em todos — na
+ * Importação só falta a conta desses. Não para nada por erro aqui: o motivo
  * continua valendo e a tela abre como antes.
  */
 export async function preencherConhecidas(
@@ -373,6 +379,21 @@ export async function preencherConhecidas(
         .eq('owner_id', escritorioId);
       if (error) throw mapPgrstError(error, 'tirar a conta das classificações que faltam');
     }
+    // o código de histórico do cabeçalho também nos que ficam sem conta: na Importação falta só a conta
+    for (const [sentido, codigo] of [['entrada', hist.entrada], ['saida', hist.saida]] as const) {
+      const semHist = ativos
+        .filter((l) => !contas.has(l.id) && !ehTransferenciaComPar(l) && !txt(l.hist_code) && (sentido === 'entrada') === (l.direction === 'entrada'))
+        .map((l) => l.id);
+      for (let i = 0; i < semHist.length; i += IDS_POR_PEDIDO) {
+        const { error } = await admin
+          .from('transactions')
+          .update({ hist_code: codigo })
+          .in('id', semHist.slice(i, i + IDS_POR_PEDIDO))
+          .eq('statement_id', statementId)
+          .eq('owner_id', escritorioId);
+        if (error) throw mapPgrstError(error, 'pôr o código de histórico nos que faltam');
+      }
+    }
   } catch (e) {
     logger.warn({ err: e, statementId }, 'geração sozinha: não deu para preencher as contas conhecidas do segurado');
   }
@@ -399,7 +420,7 @@ async function tentarExtrato(
 
   const { contas, faltam } = contasPelaClassificacao(ativos, ctx.historico, nomes);
   const cab = cabecalhoDoExtrato(x, ctx.gerados, ctx.cliente);
-  // segurou: as contas conhecidas já ficam nos lançamentos (códigos de histórico da última vez do cliente)
+  // segurou (falta escolher na mão): as contas conhecidas já ficam nos lançamentos (códigos de histórico da última vez do cliente)
   const segurarPreenchido = async (motivo: string): Promise<Resultado> => {
     const hist =
       'cabecalho' in cab
@@ -409,7 +430,6 @@ async function tentarExtrato(
     await segurar(admin, escritorioId, x.id, motivo);
     return 'segurado';
   };
-  if (faltam.length) return segurarPreenchido(motivoDasFaltas(faltam));
   if ('motivo' in cab) return segurarPreenchido(cab.motivo);
   try {
     await contasDasTransferencias(admin, ativos, cab.cabecalho.banco_conta_contabil);
@@ -425,7 +445,7 @@ async function tentarExtrato(
     .update({
       ...cab.cabecalho,
       status: 'revisao',
-      auto_motivo: null,
+      auto_motivo: faltam.length ? motivoDoPuxado(faltam) : null,
       auto_tentado_em: agora,
     })
     .eq('id', x.id)
@@ -435,6 +455,14 @@ async function tentarExtrato(
     .maybeSingle();
   if (uErr) throw mapPgrstError(uErr, 'puxar o extrato para a Importação');
   if (!pego) return 'nao_pronto';
+
+  if (faltam.length) {
+    // puxado sozinho: na Importação, só as classificações que faltam ficam sem conta
+    const hist = { entrada: cab.cabecalho.hist_code_entrada, saida: cab.cabecalho.hist_code_saida };
+    await preencherConhecidas(admin, escritorioId, x.id, ativos, contas, hist);
+    logger.info({ statementId: x.id, faltam: faltam.length }, 'extrato puxado sozinho para a Importação (falta conta)');
+    return 'puxado';
+  }
 
   const histDe = (l: LinhaAuto) => (l.direction === 'entrada' ? cab.cabecalho.hist_code_entrada : cab.cabecalho.hist_code_saida);
   const { error: aErr } = await admin.rpc('aplicar_contas_automaticas', {
@@ -454,6 +482,63 @@ async function tentarExtrato(
     return 'segurado';
   }
   logger.info({ statementId: x.id }, 'arquivo do Domínio gerado sozinho');
+  return 'gerado';
+}
+
+/**
+ * Puxado sozinho que continua na Importação: o cliente ganhou conta nova →
+ * preenche o que está em branco e já tem conta (o que o escritório digitou
+ * fica); sem nada em branco, o arquivo sai sozinho.
+ */
+async function tentarPuxado(admin: SupabaseClient, escritorioId: string, x: ExtratoAuto, ctx: Contexto): Promise<Resultado> {
+  const linhas = await lerTodas<LinhaAuto>(
+    (de, ate) =>
+      admin.from('transactions').select(COLS_LINHA).eq('statement_id', x.id).eq('owner_id', escritorioId).order('ordem').range(de, ate),
+    'ler os lançamentos',
+  );
+  const emBranco = linhas.filter((l) => !l.ignorado && !ehTransferenciaComPar(l) && !txt(l.conta_contabil));
+  const ids = [...new Set(emBranco.map((l) => l.classificacao_id).filter((v): v is string => !!v))];
+  let nomes = new Map<string, string>();
+  if (ids.length) {
+    const { data: classes, error: cErr } = await admin.from('classificacoes').select('id, nome').in('id', ids);
+    if (cErr) throw mapPgrstError(cErr, 'ler as classificações');
+    nomes = new Map((classes ?? []).map((c) => [String(c.id), String(c.nome)]));
+  }
+  const { contas, faltam } = contasPelaClassificacao(emBranco, ctx.historico, nomes);
+  const histDe = (l: LinhaAuto) => (l.direction === 'entrada' ? txt(x.hist_code_entrada) : txt(x.hist_code_saida));
+  if (contas.size) {
+    const { error } = await admin.rpc('aplicar_contas_automaticas', {
+      p_owner: escritorioId,
+      p_statement: x.id,
+      p_contas: emBranco.filter((l) => contas.has(l.id)).map((l) => ({ id: l.id, conta_contabil: contas.get(l.id), hist_code: histDe(l) })),
+    });
+    if (error) throw mapPgrstError(error, 'gravar as contas nos lançamentos');
+  }
+  const aindaEmBranco = emBranco.filter((l) => !contas.has(l.id)).length;
+  if (aindaEmBranco) {
+    await segurar(admin, escritorioId, x.id, motivoDoPuxado(faltam));
+    return 'puxado';
+  }
+  // tudo com conta: gera (só se ainda está na Importação)
+  const { data: pego, error: uErr } = await admin
+    .from('statements')
+    .update({ auto_motivo: null, auto_tentado_em: new Date().toISOString() })
+    .eq('id', x.id)
+    .eq('owner_id', escritorioId)
+    .eq('status', 'revisao')
+    .select('id')
+    .maybeSingle();
+  if (uErr) throw mapPgrstError(uErr, 'anotar a tentativa de gerar sozinho');
+  if (!pego) return 'nao_pronto';
+  try {
+    await gerarArquivoDominio(admin, { statementId: x.id, escritorioId, geradoPor: escritorioId, automatico: true });
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    logger.warn({ err: e, statementId: x.id }, 'geração sozinha: o arquivo do puxado não saiu (ficou na Importação)');
+    await segurar(admin, escritorioId, x.id, `${FALHOU_SOZINHO} ${msg} O extrato ficou na Importação.`);
+    return 'segurado';
+  }
+  logger.info({ statementId: x.id }, 'arquivo do Domínio gerado sozinho (puxado antes por falta de conta)');
   return 'gerado';
 }
 
@@ -489,8 +574,8 @@ async function carregarCliente(admin: SupabaseClient, escritorioId: string, cid:
 }
 
 async function varrer(admin: SupabaseClient, escritorioId: string, clientId?: string): Promise<ResultadoVarredura> {
-  const out: ResultadoVarredura = { gerados: [], segurados: [] };
-  const candidatos = (
+  const out: ResultadoVarredura = { gerados: [], puxados: [], segurados: [] };
+  const classificados = (
     await lerTodas<ExtratoAuto>((de, ate) => {
       let q = admin
         .from('statements')
@@ -503,6 +588,21 @@ async function varrer(admin: SupabaseClient, escritorioId: string, clientId?: st
       return q.order('id').range(de, ate);
     }, 'procurar extratos prontos para gerar')
   ).filter(aprovadoInteiro);
+  // puxados sozinho por falta de conta que ainda estão na Importação
+  const puxados = (
+    await lerTodas<ExtratoAuto>((de, ate) => {
+      let q = admin
+        .from('statements')
+        .select(COLS_EXTRATO)
+        .eq('owner_id', escritorioId)
+        .eq('origem_modulo', 'classificacao')
+        .eq('status', 'revisao')
+        .not('auto_motivo', 'is', null);
+      if (clientId) q = q.eq('client_id', clientId);
+      return q.order('id').range(de, ate);
+    }, 'procurar extratos puxados sozinho')
+  ).filter((x) => (x.auto_motivo ?? '').startsWith(PUXADO_SOZINHO));
+  const candidatos = [...classificados, ...puxados];
   if (!candidatos.length) return out;
 
   // filtro barato: nada mudou no extrato e nenhum arquivo novo no escritório desde a última tentativa
@@ -530,11 +630,12 @@ async function varrer(admin: SupabaseClient, escritorioId: string, clientId?: st
           await marcarTentativa(admin, escritorioId, x.id);
           continue;
         }
-        const r = await tentarExtrato(admin, escritorioId, x, ctx);
+        const r = x.status === 'revisao' ? await tentarPuxado(admin, escritorioId, x, ctx) : await tentarExtrato(admin, escritorioId, x, ctx);
         if (r === 'gerado') {
           out.gerados.push(x.id);
           ctx.gerados.unshift({ ...x, status: 'gerado' });
-        } else if (r === 'segurado') out.segurados.push(x.id);
+        } else if (r === 'puxado') out.puxados.push(x.id);
+        else if (r === 'segurado') out.segurados.push(x.id);
       }
     } catch (e) {
       logger.warn({ err: e, clientId: cid }, 'geração sozinha: falhou neste cliente (segue com os outros)');
@@ -562,13 +663,14 @@ export function gerarProntos(
     return atual;
   }
   const p = (async () => {
-    const total: ResultadoVarredura = { gerados: [], segurados: [] };
+    const total: ResultadoVarredura = { gerados: [], puxados: [], segurados: [] };
     let clientId = opts.clientId;
     do {
       deNovo.delete(escritorioId);
       try {
         const r = await varrer(admin, escritorioId, clientId);
         total.gerados.push(...r.gerados);
+        total.puxados.push(...r.puxados);
         total.segurados.push(...r.segurados);
       } catch (e) {
         logger.warn({ err: e }, 'geração sozinha: a varredura falhou');

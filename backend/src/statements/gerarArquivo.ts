@@ -191,7 +191,8 @@ export async function gerarArquivoDominio(
       gerado_por: p.geradoPor,
       ...(p.automatico ? { automatico: true } : {}),
     });
-    // gerou de novo: o aviso de "o sistema marcou transferência depois" já foi atendido
-    await supabase.from('statements').update({ status: 'gerado', sistema_alterou_em: null }).eq('id', p.statementId);
+    // gerou de novo: o aviso de "o sistema marcou transferência depois" já foi atendido,
+    // e o motivo do gerar sozinho (segurado / puxado sozinho) também
+    await supabase.from('statements').update({ status: 'gerado', sistema_alterou_em: null, auto_motivo: null }).eq('id', p.statementId);
   return { out, clientId: String(stmt.client_id) };
 }

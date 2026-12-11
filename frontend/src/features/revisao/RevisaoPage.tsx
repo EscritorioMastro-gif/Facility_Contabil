@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { BuscaHistorico, ResultadoBusca } from '@/components/BuscaHistorico';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Modal } from '@/components/Modal';
@@ -67,7 +67,9 @@ export function RevisaoPage() {
   const save = useSaveTransactions(id);
   const header = useUpdateStatementHeader(id);
   const gerar = useGenerateDominio(id);
-  const [filter, setFilter] = useState<Filter>('saida');
+  // ?aba=pendentes: o Painel abre direto no que falta conta ("Colocar as contas")
+  const [params] = useSearchParams();
+  const [filter, setFilter] = useState<Filter>(params.get('aba') === 'pendentes' ? 'pendentes' : 'saida');
   const [confirmSair, setConfirmSair] = useState(false);
   const [troca, setTroca] = useState<TrocaDeConta | null>(null);
   const [dividida, setDividida] = useState<Dividida | null>(null);

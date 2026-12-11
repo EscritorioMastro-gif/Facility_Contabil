@@ -14,12 +14,12 @@ import {
   contasPelaClassificacao,
   gerarProntos,
   jaTentouSemMudanca,
-  motivoDasFaltas,
+  motivoDoPuxado,
   type ExtratoAuto,
   type HistoricoConta,
   type LinhaAuto,
 } from './gerarSozinho.js';
-import { etapaDoExtrato, FALHOU_SOZINHO, type ExtratoPainel } from './situacao.js';
+import { etapaDoExtrato, FALHOU_SOZINHO, PUXADO_SOZINHO, type ExtratoPainel } from './situacao.js';
 
 vi.mock('../statements/gerarArquivo.js', async (original) => ({
   ...(await original<typeof import('../statements/gerarArquivo.js')>()),
@@ -110,15 +110,15 @@ describe('contasPelaClassificacao — a conta vem só da classificação, nunca 
     expect(faltam).toEqual([{ classificacao_id: K_COMISSAO, nome: 'COMISSÃO', lancamentos: 1, contas: [] }]);
   });
 
-  it('o motivo diz o que falta e o que fazer', () => {
-    const m = motivoDasFaltas([
+  it('o motivo do puxado sozinho diz de quais classificações falta a conta e o que fazer', () => {
+    const m = motivoDoPuxado([
       { classificacao_id: K_COMISSAO, nome: 'COMISSÃO', lancamentos: 2, contas: [] },
       { classificacao_id: K_FORN, nome: 'FORNECEDORES', lancamentos: 1, contas: ['10035', '10036'] },
     ]);
     expect(m).toBe(
-      'Classificação ainda sem conta: COMISSÃO (2 lançamentos). ' +
-        'Classificação dividida por igual entre contas no último mês gerado: FORNECEDORES (1 lançamento; contas 10035 e 10036). ' +
-        'Puxe para a Importação: as outras classificações já vêm com a conta — ponha só a destas, e nos próximos meses vai sozinho.',
+      `${PUXADO_SOZINHO} falta a conta de COMISSÃO (2 lançamentos), ` +
+        'FORNECEDORES (1 lançamento; no último mês gerado dividida por igual entre as contas 10035 e 10036). ' +
+        'As outras classificações já vieram com a conta: ponha a destas e gere — nos próximos meses vai sozinho.',
     );
   });
 });
@@ -192,11 +192,17 @@ describe('quando tentar', () => {
     expect(jaTentouSemMudanca({ ...x, auto_motivo: 'Classificação ainda sem conta: X (1 lançamento)' }, null)).toBe(true);
   });
 
-  it('segurado antes de guardar as contas conhecidas → tenta de novo uma vez, para preencher', () => {
+  it('segurado por falta de conta (antes de puxar sozinho) → tenta de novo uma vez, para puxar', () => {
     const x = extrato({ aprovado_em: '2026-12-05T10:00:00Z', auto_tentado_em: '2026-12-06T10:00:00Z' });
     const antigo = 'Classificação ainda sem conta: FGTS (2 lançamentos). Puxe para a Importação e ponha a conta: nos próximos meses vai sozinho.';
+    const comContas =
+      'Classificação ainda sem conta: FGTS (2 lançamentos). Puxe para a Importação: as outras classificações já vêm com a conta — ponha só a destas, e nos próximos meses vai sozinho.';
     expect(jaTentouSemMudanca({ ...x, auto_motivo: antigo }, null)).toBe(false);
-    expect(jaTentouSemMudanca({ ...x, auto_motivo: motivoDasFaltas([{ classificacao_id: 'k', nome: 'FGTS', lancamentos: 2, contas: [] }]) }, null)).toBe(true);
+    expect(jaTentouSemMudanca({ ...x, auto_motivo: comContas }, null)).toBe(false);
+    // o puxado sozinho só tenta de novo quando o cliente ganhar conta nova
+    const puxado = { ...x, status: 'revisao', auto_motivo: motivoDoPuxado([{ classificacao_id: 'k', nome: 'FGTS', lancamentos: 2, contas: [] }]) };
+    expect(jaTentouSemMudanca(puxado, null)).toBe(true);
+    expect(jaTentouSemMudanca(puxado, '2026-12-07T00:00:00Z')).toBe(false);
   });
 });
 
@@ -206,7 +212,7 @@ describe('quando tentar', () => {
 
 const ESC = 'esc-1';
 const A = 'cli-a'; // tem outubro gerado: novembro sai sozinho
-const B = 'cli-b'; // classificação nova em novembro: segura
+const B = 'cli-b'; // classificação nova em novembro: puxado sozinho, sem a conta dela
 const C = 'cli-c'; // outubro ainda na Importação: novembro sai mesmo assim (sem ordem dos meses)
 const D = 'cli-d'; // aprovação com pendentes: não mexe
 const E = 'cli-e'; // agosto aprovado com setembro já gerado e segurado pela regra antiga: sai
@@ -292,10 +298,11 @@ describe('gerarProntos — a varredura', () => {
     });
   });
 
-  it('gera o que tem conta e segura o resto com o motivo — sem saldo e sem ordem dos meses', async () => {
+  it('gera o que tem conta e puxa sozinho o que falta conta — sem saldo e sem ordem dos meses', async () => {
     const r = await gerarProntos(banco.fake.client, ESC);
     expect(r.gerados.sort()).toEqual(['a-nov', 'c-nov', 'e-ago']);
-    expect(r.segurados).toEqual(['b-nov']);
+    expect(r.puxados).toEqual(['b-nov']);
+    expect(r.segurados).toEqual([]);
 
     // A: cabeçalho de outubro, conta pela classificação, arquivo marcado como automático, saldo intocado
     expect(banco.st('a-nov')).toMatchObject({
@@ -317,16 +324,24 @@ describe('gerarProntos — a varredura', () => {
       ['ESTORNO', null, null], // ignorado: não mexe
     ]);
 
-    // B: classificação nova → segura, no lugar, com o motivo
-    expect(banco.st('b-nov')).toMatchObject({ status: 'classificacao', auto_motivo: expect.stringMatching(/^Classificação ainda sem conta: COMISSÃO \(2 lançamentos\)/) });
+    // B: classificação nova → puxado sozinho para a Importação, com o cabeçalho e o motivo
+    expect(banco.st('b-nov')).toMatchObject({
+      status: 'revisao',
+      banco_conta_contabil: '10003',
+      hist_code_entrada: '1',
+      hist_code_saida: '2',
+      lote_numero: 1,
+      complemento_modo: 'extrato_classificacao',
+      auto_motivo: `${PUXADO_SOZINHO} falta a conta de COMISSÃO (2 lançamentos). As outras classificações já vieram com a conta: ponha a destas e gere — nos próximos meses vai sozinho.`,
+    });
     expect(banco.st('b-nov').auto_tentado_em).toBeTruthy();
-    // segurado já guarda a conta que o sistema sabe; a classificação que falta fica sem conta
-    // (mesmo a que a memória da descrição tinha posto) — puxado, só ela fica pendente
+    // a conta que o sistema sabe já vem; a classificação que falta fica sem conta (mesmo a que a
+    // memória da descrição tinha posto), mas com o código de histórico — falta só a conta
     const doB = banco.tabelas.transactions!.filter((t) => t.statement_id === 'b-nov');
     expect(doB.map((t) => [t.descricao_raw, t.conta_contabil ?? null, t.hist_code ?? null])).toEqual([
       ['ALUGUEL SALA', '345', '2'],
-      ['COMISSAO VENDEDOR', null, null],
-      ['COMISSAO GERENTE', null, null],
+      ['COMISSAO VENDEDOR', null, '2'],
+      ['COMISSAO GERENTE', null, '2'],
     ]);
     expect(doB[2]!.origem_preenchimento).toBe('vazio');
 
@@ -337,9 +352,21 @@ describe('gerarProntos — a varredura', () => {
     expect(banco.st('d-nov').auto_motivo).toBeUndefined();
     expect(gerar).toHaveBeenCalledTimes(3);
 
-    // o Painel mostra o motivo
-    const etapa = etapaDoExtrato({ status: 'classificacao', sem_classificacao: 0, auto_motivo: banco.st('b-nov').auto_motivo } as ExtratoPainel);
-    expect(etapa.texto).toMatch(/^Classificado 100% — não gerou sozinho: Classificação ainda sem conta/);
+    // o Painel mostra o que falta enquanto faltar; com tudo preenchido, "pronto para gerar"
+    const motivoB = banco.st('b-nov').auto_motivo as string;
+    expect(etapaDoExtrato({ status: 'revisao', sem_conta: 2, auto_motivo: motivoB } as ExtratoPainel).texto).toBe(
+      `Na Importação (o sistema puxou sozinho) — ${motivoB.slice(PUXADO_SOZINHO.length).trim()}`,
+    );
+    expect(etapaDoExtrato({ status: 'revisao', sem_conta: 0, auto_motivo: motivoB } as ExtratoPainel).texto).toBe('Na Importação — pronto para gerar');
+  });
+
+  it('cabeçalho que precisa de escolha na mão (conta bancária nova) → segura no Classificações, com as contas conhecidas', async () => {
+    banco.tabelas.statements!.push({ ...extrato({ id: 'b-out', client_id: B, status: 'gerado', period_start: '2026-10-01', period_end: '2026-10-31', conta_chave: '111', banco_conta_contabil: '10003' }), owner_id: ESC, origem_modulo: 'classificacao' });
+    banco.st('b-nov').conta_chave = '222';
+    const r = await gerarProntos(banco.fake.client, ESC, { clientId: B });
+    expect(r).toEqual({ gerados: [], puxados: [], segurados: ['b-nov'] });
+    expect(banco.st('b-nov')).toMatchObject({ status: 'classificacao', auto_motivo: expect.stringMatching(/^Conta bancária nova/) });
+    expect(banco.tabelas.transactions!.filter((t) => t.statement_id === 'b-nov').map((t) => t.conta_contabil ?? null)).toEqual(['345', null, null]);
   });
 
   it('não repete à toa; arquivo novo do cliente (conta aprendida) destrava', async () => {
@@ -350,7 +377,7 @@ describe('gerarProntos — a varredura', () => {
       banco.fake.ops.filter((o) => o.table === 'statements' && o.verb === 'update' && o.filters.some(([c, v]) => c === 'id' && v === id)).length;
 
     const [linhasB, escritasB] = [leuLinhas('b-nov'), escreveu('b-nov')];
-    expect(await gerarProntos(banco.fake.client, ESC)).toEqual({ gerados: [], segurados: [] });
+    expect(await gerarProntos(banco.fake.client, ESC)).toEqual({ gerados: [], puxados: [], segurados: [] });
     expect(leuLinhas('b-nov')).toBe(linhasB); // B: nada mudou, nem relê
     expect(escreveu('b-nov')).toBe(escritasB); // nem regrava o motivo
 
@@ -363,23 +390,59 @@ describe('gerarProntos — a varredura', () => {
     expect(r.gerados).toEqual(['b-nov']);
     expect(banco.st('b-nov')).toMatchObject({ status: 'gerado', banco_conta_contabil: '10003', auto_motivo: null });
     expect(banco.tabelas.transactions!.filter((t) => t.statement_id === 'b-nov').map((t) => t.conta_contabil)).toEqual(['345', '20001', '20001']);
+    expect(gerar).toHaveBeenCalledWith(banco.fake.client, { statementId: 'b-nov', escritorioId: ESC, geradoPor: ESC, automatico: true });
   });
 
-  it('segurado do jeito antigo (sem contas) é tentado de novo e fica preenchido', async () => {
+  it('no puxado, o que o escritório já digitou fica; só o que está em branco é preenchido', async () => {
+    await gerarProntos(banco.fake.client, ESC, { clientId: B });
+    const doB = banco.tabelas.transactions!.filter((t) => t.statement_id === 'b-nov');
+    Object.assign(doB[1]!, { conta_contabil: '777', origem_preenchimento: 'manual' }); // o escritório pôs uma conta numa linha
+
+    // ainda sem conta aprendida: nada muda e não gera
+    const semNovidade = await gerarProntos(banco.fake.client, ESC, { clientId: B });
+    expect(semNovidade).toEqual({ gerados: [], puxados: [], segurados: [] });
+
+    const depois = new Date(Date.now() + 60_000).toISOString();
+    banco.tabelas.export_files!.push({ owner_id: ESC, statement_id: 'b-out', gerado_em: depois });
+    banco.historico[B]!.push(hist(K_COMISSAO, '20001', '2026-10-31', { gerado_em: depois }));
+    const r = await gerarProntos(banco.fake.client, ESC, { clientId: B });
+    expect(r.gerados).toEqual(['b-nov']);
+    expect(doB.map((t) => t.conta_contabil)).toEqual(['345', '777', '20001']);
+    expect(doB[1]!.origem_preenchimento).toBe('manual');
+  });
+
+  it('puxado com conta aprendida só para parte → preenche essa e continua na Importação, com o motivo novo', async () => {
+    banco.tabelas.classificacoes!.push({ id: K_TRANSF, nome: 'OUTRA' });
+    banco.tabelas.transactions!.push({ ...linha(K_TRANSF, 'OUTRA COISA'), statement_id: 'b-nov', owner_id: ESC });
+    await gerarProntos(banco.fake.client, ESC, { clientId: B });
+    expect(String(banco.st('b-nov').auto_motivo)).toMatch(/COMISSÃO \(2 lançamentos\), OUTRA \(1 lançamento\)/);
+
+    const depois = new Date(Date.now() + 60_000).toISOString();
+    banco.tabelas.export_files!.push({ owner_id: ESC, statement_id: 'b-out', gerado_em: depois });
+    banco.historico[B]!.push(hist(K_COMISSAO, '20001', '2026-10-31', { gerado_em: depois }));
+    const r = await gerarProntos(banco.fake.client, ESC, { clientId: B });
+    expect(r).toEqual({ gerados: [], puxados: ['b-nov'], segurados: [] });
+    expect(banco.st('b-nov')).toMatchObject({ status: 'revisao', auto_motivo: expect.stringMatching(/falta a conta de OUTRA \(1 lançamento\)\./) });
+    expect(banco.tabelas.transactions!.filter((t) => t.statement_id === 'b-nov').map((t) => t.conta_contabil ?? null)).toEqual(['345', '20001', '20001', null]);
+    expect(gerar).not.toHaveBeenCalledWith(banco.fake.client, expect.objectContaining({ statementId: 'b-nov' }));
+  });
+
+  it('segurado do jeito antigo (por falta de conta) é tentado de novo e puxado sozinho, preenchido', async () => {
     Object.assign(banco.st('b-nov'), {
       auto_tentado_em: '2026-12-10T10:00:00.000Z',
       auto_motivo: 'Classificação ainda sem conta: COMISSÃO (2 lançamentos). Puxe para a Importação e ponha a conta: nos próximos meses vai sozinho.',
     });
     const r = await gerarProntos(banco.fake.client, ESC, { clientId: B });
-    expect(r).toEqual({ gerados: [], segurados: ['b-nov'] });
+    expect(r).toEqual({ gerados: [], puxados: ['b-nov'], segurados: [] });
+    expect(banco.st('b-nov').status).toBe('revisao');
     expect(banco.tabelas.transactions!.filter((t) => t.statement_id === 'b-nov').map((t) => t.conta_contabil ?? null)).toEqual(['345', null, null]);
-    expect(String(banco.st('b-nov').auto_motivo)).toMatch(/já vêm com a conta/);
+    expect(String(banco.st('b-nov').auto_motivo)).toMatch(new RegExp(`^${PUXADO_SOZINHO}`));
   });
 
   it('o arquivo não saiu → fica na Importação com o motivo (e o Painel mostra)', async () => {
     gerar.mockRejectedValueOnce(badRequest('Há 1 lançamento(s) sem conta contábil.'));
     const r = await gerarProntos(banco.fake.client, ESC, { clientId: A });
-    expect(r).toEqual({ gerados: [], segurados: ['a-nov'] });
+    expect(r).toEqual({ gerados: [], puxados: [], segurados: ['a-nov'] });
     const s = banco.st('a-nov');
     expect(s.status).toBe('revisao');
     expect(String(s.auto_motivo)).toBe(`${FALHOU_SOZINHO} Há 1 lançamento(s) sem conta contábil. O extrato ficou na Importação.`);
@@ -400,7 +463,7 @@ describe('gerarProntos — a varredura', () => {
 
   it('só o cliente pedido', async () => {
     const r = await gerarProntos(banco.fake.client, ESC, { clientId: B });
-    expect(r).toEqual({ gerados: [], segurados: ['b-nov'] });
+    expect(r).toEqual({ gerados: [], puxados: ['b-nov'], segurados: [] });
     expect(banco.st('a-nov').status).toBe('classificacao');
   });
 });

@@ -100,7 +100,7 @@ export function BulkBar({
   // a lista: classificações (extrato do Classificações), históricos do extrato ou só o que está pendente
   const temClassificacao = grupos.some((g) => g.tipo === 'classificacao' && g.opcoes.length > 0);
   const [listaEscolhida, setListaEscolhida] = useState<Lista | null>(null);
-  const lista: Lista = listaEscolhida ?? (temClassificacao ? 'classificacao' : 'extrato');
+  const lista: Lista = listaEscolhida ?? (aplicarEm === 'pendentes' ? 'pendentes' : temClassificacao ? 'classificacao' : 'extrato');
   const gruposDaLista = grupos
     .filter((g) => lista === 'pendentes' || g.tipo === lista)
     .map((g) => ({
