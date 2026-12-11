@@ -15,6 +15,8 @@ export const TransactionRow = memo(function TransactionRow({
   classificacaoNome,
   buscaTermo = '',
   buscaModo = 'comeca',
+  iguais = 0,
+  onIguais,
 }: {
   txn: Transaction;
   draft: RowDraft;
@@ -24,6 +26,10 @@ export const TransactionRow = memo(function TransactionRow({
   /** busca pelo histórico (já normalizada): destaca o trecho que bateu */
   buscaTermo?: string;
   buscaModo?: ModoBusca;
+  /** quantos lançamentos do extrato têm este histórico idêntico (este incluído) */
+  iguais?: number;
+  /** filtra a tabela nos idênticos a este histórico (pra aplicar em lote) */
+  onIguais?: (descricao: string) => void;
 }) {
   const ign = draft.ignorado;
   const transf = transferenciaDoPar(txn);
@@ -48,6 +54,16 @@ export const TransactionRow = memo(function TransactionRow({
       <td className="whitespace-nowrap px-2 py-1 text-xs">{formatDate(txn.data)}</td>
       <td className={`min-w-[12rem] px-2 py-1 text-xs ${ign ? 'line-through' : 'text-slate-700'}`}>
         <TextoDestacado texto={txn.descricao_raw} busca={{ termo: buscaTermo, modo: buscaModo }} />
+        {iguais > 1 && onIguais && (
+          <button
+            type="button"
+            className="chip chip-slate ml-1.5 whitespace-nowrap align-middle no-underline transition-colors hover:bg-brand-100 hover:text-brand-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400"
+            title="Mostrar só os lançamentos com este histórico idêntico — para pôr conta, histórico e complemento em lote"
+            onClick={() => onIguais(txn.descricao_raw ?? '')}
+          >
+            {iguais} iguais
+          </button>
+        )}
       </td>
       <td className={`whitespace-nowrap px-2 py-1 text-right text-xs font-medium tabular-nums ${!ign && txn.direction === 'entrada' ? 'text-green-700' : ''}`}>
         {formatMoney(cents)}

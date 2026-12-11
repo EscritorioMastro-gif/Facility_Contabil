@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { BuscaHistorico, ResultadoBusca } from '@/components/BuscaHistorico';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
@@ -10,7 +10,7 @@ import { ETAPAS_IMPORTACAO } from '@/lib/etapas';
 import { useToast } from '@/lib/toast';
 import { useAtalhoSalvar } from '@/lib/useAtalhoSalvar';
 import { ApiError } from '@/lib/api';
-import { criterioEmTexto, useBuscaHistorico } from '@/lib/buscaHistorico';
+import { criterioEmTexto, normalizarBusca, useBuscaHistorico } from '@/lib/buscaHistorico';
 import { formatDate, formatMoney } from '@/lib/format';
 import type { Transaction } from '@/lib/types';
 import {
@@ -25,7 +25,7 @@ import { ReimportarExtrato } from '@/features/statements/ReimportarExtrato';
 import { useClassificacoes } from '@/features/classificacao/api';
 import { transferenciaDoPar } from '@/features/classificacao/regraSistema';
 import { AvisoSistemaAlterou } from '@/features/classificacao/sistema';
-import { type AlvoEmMassa, BulkBar } from './BulkBar';
+import { type AlvoEmMassa, BulkBar, type CamposEmMassa } from './BulkBar';
 import { TransactionRow } from './TransactionRow';
 import { type RowDraft, useRevisaoDraft } from './useRevisaoDraft';
 
@@ -105,7 +105,57 @@ export function RevisaoPage() {
 
   // busca pelo histórico do extrato: vale junto com a aba (Saídas + "pix" = as saídas de PIX)
   const busca = useBuscaHistorico(transactions);
-  const naBusca = useMemo(() => transactions.filter(busca.combina), [transactions, busca.combina]);
+  const { buscarIguais } = busca;
+
+  // extrato do Classificações: filtrar pela classificação do cliente no lugar do histórico
+  // (2026-12-11: "filtro classificação, coloco a conta e histórico e complemento e aplico em lote")
+  const [buscarEm, setBuscarEm] = useState<'extrato' | 'classificacao'>('extrato');
+  const [classifFiltro, setClassifFiltro] = useState('');
+  const classifsDoExtrato = useMemo(() => {
+    const m = new Map<string, { id: string; nome: string; direction: string; qtd: number }>();
+    for (const t of transactions) {
+      if (!t.classificacao_id) continue;
+      const c = m.get(t.classificacao_id) ?? {
+        id: t.classificacao_id,
+        nome: classificacaoPorId.get(t.classificacao_id) ?? 'classificação sem nome',
+        direction: t.direction,
+        qtd: 0,
+      };
+      c.qtd += 1;
+      m.set(t.classificacao_id, c);
+    }
+    return [...m.values()].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  }, [transactions, classificacaoPorId]);
+  const porClassificacao = classifsDoExtrato.length > 0 && buscarEm === 'classificacao';
+  const classifEscolhida = porClassificacao ? classifsDoExtrato.find((c) => c.id === classifFiltro) : undefined;
+  const filtroAtivo = porClassificacao ? !!classifEscolhida : busca.ativa;
+  const criterioFiltro = classifEscolhida
+    ? `classificação ${classifEscolhida.nome}`
+    : !porClassificacao && busca.ativa
+      ? `histórico ${criterioEmTexto(busca)}`
+      : '';
+
+  const naBusca = useMemo(() => {
+    if (porClassificacao) return classifFiltro ? transactions.filter((t) => t.classificacao_id === classifFiltro) : transactions;
+    return transactions.filter(busca.combina);
+  }, [transactions, busca.combina, porClassificacao, classifFiltro]);
+
+  // histórico idêntico em mais de um lançamento → botão "N iguais" na linha, que filtra os idênticos
+  const iguaisPorHistorico = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const t of transactions) {
+      const k = normalizarBusca(t.descricao_raw);
+      if (k) m.set(k, (m.get(k) ?? 0) + 1);
+    }
+    return m;
+  }, [transactions]);
+  const filtrarIguais = useCallback(
+    (descricao: string) => {
+      setBuscarEm('extrato');
+      buscarIguais(descricao);
+    },
+    [buscarIguais],
+  );
 
   const shown = useMemo(() => {
     return naBusca.filter((t) => {
@@ -120,11 +170,15 @@ export function RevisaoPage() {
   }, [naBusca, get, filter]);
 
   const encontradosAtivos = useMemo(
-    () => (busca.ativa ? shown.filter((t) => !get(t.id).ignorado).length : 0),
-    [busca.ativa, shown, get],
+    () => (filtroAtivo ? shown.filter((t) => !get(t.id).ignorado).length : 0),
+    [filtroAtivo, shown, get],
   );
 
-  const pag = usePaginacao(shown, 'revisao', `${filter}|${busca.modo}|${busca.termo}`);
+  const pag = usePaginacao(
+    shown,
+    'revisao',
+    `${filter}|${porClassificacao ? `c:${classifFiltro}` : `${busca.modo}|${busca.termo}`}`,
+  );
 
   // Ctrl+S salva (o mesmo que o botão "Salvar")
   useAtalhoSalvar(() => onSave());
@@ -136,7 +190,7 @@ export function RevisaoPage() {
   const complementoModo = st.complemento_modo ?? 'extrato';
   const saldoInicial = Number(st.saldo_inicial ?? 0) || 0;
 
-  /** Lançamentos ativos que uma ação em massa alcança: uma direção inteira ou o que a busca achou na tela. */
+  /** Lançamentos ativos que uma ação em massa alcança: uma direção inteira ou o que o filtro mostra na tela. */
   function linhasDoAlvo(alvo: AlvoEmMassa): Transaction[] {
     const base = alvo === 'busca' ? shown : transactions.filter((t) => t.direction === alvo);
     return base.filter((t) => !get(t.id).ignorado);
@@ -169,13 +223,27 @@ export function RevisaoPage() {
 
   const qtdLancamentos = (n: number) => `${n} ${n === 1 ? 'lançamento' : 'lançamentos'}`;
 
-  function applyConta(alvo: AlvoEmMassa, conta: string) {
+  /** Conta, cód. histórico e complemento de uma vez; o que veio vazio não muda. */
+  function applyCampos(alvo: AlvoEmMassa, c: CamposEmMassa) {
     const linhas = linhasDoAlvo(alvo);
-    emMassa(linhas, { conta_contabil: conta }, `Conta ${conta} aplicada em ${qtdLancamentos(linhas.length)}`);
+    const patch: Partial<RowDraft> = {
+      ...(c.conta ? { conta_contabil: c.conta } : {}),
+      ...(c.hist ? { hist_code: c.hist } : {}),
+      ...(c.complemento ? { hist_complemento: c.complemento } : {}),
+    };
+    const oQue = [
+      c.conta && `conta ${c.conta}`,
+      c.hist && `cód. histórico ${c.hist}`,
+      c.complemento && `complemento “${c.complemento}”`,
+    ].filter(Boolean);
+    emMassa(linhas, patch, `Aplicado em ${qtdLancamentos(linhas.length)}: ${oQue.join(' · ')}`);
   }
-  function applyHist(alvo: AlvoEmMassa, hist: string) {
-    const linhas = linhasDoAlvo(alvo);
-    emMassa(linhas, { hist_code: hist }, `Cód. histórico ${hist} aplicado em ${qtdLancamentos(linhas.length)}`);
+
+  /** Escolheu uma classificação no filtro: se a aba é do outro sentido, vai pra aba dela. */
+  function escolherClassificacao(idClassif: string) {
+    setClassifFiltro(idClassif);
+    const c = classifsDoExtrato.find((x) => x.id === idClassif);
+    if (c && (filter === 'entrada' || filter === 'saida') && c.direction !== filter) setFilter(c.direction as Filter);
   }
   function bulkIgnore(alvo: AlvoEmMassa | 'reativar') {
     if (alvo === 'reativar') {
@@ -307,12 +375,11 @@ export function RevisaoPage() {
       </div>
 
       <BulkBar
-        onApplyConta={applyConta}
-        onApplyHist={applyHist}
+        onApply={applyCampos}
         onIgnore={bulkIgnore}
         contagem={{ saida: stats.saidas, entrada: stats.entradas, busca: encontradosAtivos }}
-        buscaAtiva={busca.ativa}
-        criterioBusca={busca.ativa ? criterioEmTexto(busca) : ''}
+        filtroAtivo={filtroAtivo}
+        criterioFiltro={criterioFiltro}
         inativados={stats.inut}
         complementoModo={complementoModo}
         onComplementoModo={(m) => header.mutate({ complemento_modo: m })}
@@ -333,7 +400,34 @@ export function RevisaoPage() {
             { value: 'todas', label: 'Todas', count: transactions.length },
           ]}
         />
-        <BuscaHistorico busca={busca} className="w-full md:w-auto md:min-w-[18rem] md:max-w-md md:flex-1" />
+        {classifsDoExtrato.length > 0 && (
+          <Segmented
+            label="Buscar em"
+            value={buscarEm}
+            onChange={setBuscarEm}
+            options={[
+              { value: 'extrato', label: 'Extrato', title: 'Buscar no histórico do extrato' },
+              { value: 'classificacao', label: 'Classificação', title: 'Filtrar pela classificação que o cliente escolheu' },
+            ]}
+          />
+        )}
+        {porClassificacao ? (
+          <select
+            className="input h-10 w-full md:w-auto md:min-w-[18rem] md:max-w-md md:flex-1"
+            aria-label="Filtrar pela classificação do cliente"
+            value={classifFiltro}
+            onChange={(e) => escolherClassificacao(e.target.value)}
+          >
+            <option value="">todas as classificações</option>
+            {classifsDoExtrato.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.nome} · {c.direction === 'entrada' ? 'entrada' : 'saída'} ({c.qtd})
+              </option>
+            ))}
+          </select>
+        ) : (
+          <BuscaHistorico busca={busca} className="w-full md:w-auto md:min-w-[18rem] md:max-w-md md:flex-1" />
+        )}
         <p className="ml-auto hidden items-center gap-1.5 text-xs text-slate-500 lg:flex">
           <Kbd>Ctrl</Kbd>
           <Kbd>S</Kbd> salva as alterações
@@ -345,6 +439,16 @@ export function RevisaoPage() {
         nestaAba={shown.length}
         emTodas={naBusca.length}
         onVerTodas={filter === 'todas' ? undefined : () => setFilter('todas')}
+        filtro={
+          porClassificacao
+            ? {
+                ativo: filtroAtivo,
+                descricao: criterioFiltro,
+                onLimpar: () => setClassifFiltro(''),
+                textoLimpar: 'todas as classificações',
+              }
+            : undefined
+        }
       />
 
       <Paginacao
@@ -384,17 +488,19 @@ export function RevisaoPage() {
                 onPatch={(p) => patchRow(txn.id, p)}
                 complementoModo={complementoModo}
                 classificacaoNome={txn.classificacao_id ? classificacaoPorId.get(txn.classificacao_id) : null}
-                buscaTermo={busca.termo}
+                buscaTermo={porClassificacao ? '' : busca.termo}
                 buscaModo={busca.modo}
+                iguais={iguaisPorHistorico.get(normalizarBusca(txn.descricao_raw)) ?? 0}
+                onIguais={filtrarIguais}
               />
             ))}
           </tbody>
         </table>
         {shown.length === 0 &&
-          (busca.ativa ? (
+          (filtroAtivo ? (
             <Vazio
               titulo="Nenhum lançamento encontrado"
-              texto={`Nenhum histórico ${criterioEmTexto(busca)}${filter === 'todas' ? '' : ' nesta aba'}.`}
+              texto={`Nenhum lançamento com ${criterioFiltro}${filter === 'todas' ? '' : ' nesta aba'}.`}
               acao={
                 <div className="flex flex-wrap justify-center gap-2">
                   {filter !== 'todas' && naBusca.length > 0 && (
@@ -402,8 +508,12 @@ export function RevisaoPage() {
                       Ver em Todas ({naBusca.length})
                     </button>
                   )}
-                  <button type="button" className="btn-ghost btn-sm" onClick={() => busca.setTexto('')}>
-                    Limpar busca
+                  <button
+                    type="button"
+                    className="btn-ghost btn-sm"
+                    onClick={() => (porClassificacao ? setClassifFiltro('') : busca.setTexto(''))}
+                  >
+                    {porClassificacao ? 'Todas as classificações' : 'Limpar busca'}
                   </button>
                 </div>
               }

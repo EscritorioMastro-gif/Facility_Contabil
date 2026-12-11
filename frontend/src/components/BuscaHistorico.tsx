@@ -58,12 +58,13 @@ export function BuscaHistorico({ busca, className = '' }: { busca: BuscaHistoric
       <select
         className="input h-full w-auto shrink-0 rounded-l-none rounded-r-[11px] border-0 bg-transparent py-0 pl-3 text-xs font-semibold text-slate-600 shadow-none focus:ring-0 focus-visible:bg-brand-50"
         aria-label="Como comparar com o histórico"
-        title="começa com: o histórico começa com o que você digitou · contém: o texto aparece em qualquer parte do histórico"
+        title="começa com: o histórico começa com o que você digitou · contém: o texto aparece em qualquer parte do histórico · idêntico: o histórico inteiro é igual ao que você digitou"
         value={modo}
         onChange={(e) => setModo(e.target.value as ModoBusca)}
       >
         <option value="comeca">começa com</option>
         <option value="contem">contém</option>
+        <option value="igual">idêntico</option>
       </select>
     </div>
   );
@@ -79,8 +80,11 @@ export function ResultadoBusca({
   nestaAba,
   emTodas,
   onVerTodas,
+  filtro,
 }: {
   busca: BuscaHistoricoEstado;
+  /** outro filtro no lugar da busca de texto (ex.: a classificação na Importação) */
+  filtro?: { ativo: boolean; descricao: string; onLimpar: () => void; textoLimpar: string };
   /** encontrados na aba que está aberta */
   nestaAba: number;
   /** encontrados na aba "Todas" */
@@ -89,14 +93,16 @@ export function ResultadoBusca({
   onVerTodas?: () => void;
 }) {
   const fora = onVerTodas ? emTodas - nestaAba : 0;
+  const ativo = filtro ? filtro.ativo : busca.ativa;
+  const descricao = filtro ? filtro.descricao : `histórico ${criterioEmTexto(busca)}`;
   // a região "status" fica sempre na tela (vazia sem busca): leitor de tela só anuncia mudança em região que já existia
   return (
-    <div role="status" className={busca.ativa ? '' : 'sr-only'}>
-      {busca.ativa && (
+    <div role="status" className={ativo ? '' : 'sr-only'}>
+      {ativo && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-brand-200/80 bg-brand-50/70 px-3.5 py-2 text-[13px] text-slate-700">
           <span>
             <b className="font-semibold tabular-nums text-slate-800">{nestaAba.toLocaleString('pt-BR')}</b>{' '}
-            {nestaAba === 1 ? 'lançamento' : 'lançamentos'} com histórico {criterioEmTexto(busca)}
+            {nestaAba === 1 ? 'lançamento' : 'lançamentos'} com {descricao}
             {onVerTodas ? ' nesta aba' : ''}
             {fora > 0 && (
               <>
@@ -111,8 +117,8 @@ export function ResultadoBusca({
                 ver todos ({emTodas.toLocaleString('pt-BR')})
               </button>
             )}
-            <button type="button" className="link text-xs" onClick={() => busca.setTexto('')}>
-              limpar busca
+            <button type="button" className="link text-xs" onClick={filtro ? filtro.onLimpar : () => busca.setTexto('')}>
+              {filtro ? filtro.textoLimpar : 'limpar busca'}
             </button>
           </span>
         </div>

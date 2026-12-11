@@ -7,10 +7,13 @@ import { useCallback, useDeferredValue, useMemo, useState } from 'react';
  * meio do histórico ("posto" em "COMPRA CARTAO POSTO SHELL").
  *
  * Maiúsculas, acentos e espaços repetidos não contam: "Tarifa" acha "TARIFA",
- * "deposito" acha "DEPÓSITO". O campo e o destaque ficam em
+ * "deposito" acha "DEPÓSITO". "idêntico" (2026-12-11) acha só o histórico
+ * igual, inteiro — o botão "N iguais" da Importação usa esse modo pra aplicar
+ * conta/histórico/complemento em lote nas descrições idênticas; ele não fica
+ * lembrado e sai junto com a busca. O campo e o destaque ficam em
  * `@/components/BuscaHistorico`.
  */
-export type ModoBusca = 'comeca' | 'contem';
+export type ModoBusca = 'comeca' | 'contem' | 'igual';
 
 /** O que o campo de busca e os avisos precisam saber da busca de uma tela. */
 export type BuscaHistoricoEstado = {
@@ -22,6 +25,8 @@ export type BuscaHistoricoEstado = {
   /** o texto normalizado que está valendo na lista ('' = sem busca) */
   termo: string;
   ativa: boolean;
+  /** busca o histórico idêntico a `texto` (modo "idêntico") */
+  buscarIguais: (texto: string) => void;
 };
 
 const CHAVE_MODO = 'busca-historico:modo';
@@ -52,18 +57,30 @@ function lerModo(): ModoBusca {
 export function useBuscaHistorico<T extends { id: string; descricao_raw: string | null }>(
   itens: T[],
 ): BuscaHistoricoEstado & { combina: (t: T) => boolean } {
-  const [texto, setTexto] = useState('');
+  const [texto, setTextoState] = useState('');
   const [modo, setModoState] = useState<ModoBusca>(lerModo);
   // a lista se refaz um instante depois da tecla: digitar não trava com 500 lançamentos
   const termo = normalizarBusca(useDeferredValue(texto));
 
   const setModo = useCallback((m: ModoBusca) => {
     setModoState(m);
+    if (m === 'igual') return; // "idêntico" é de uma busca só: não vira o modo lembrado
     try {
       window.localStorage.setItem(CHAVE_MODO, m);
     } catch {
       /* navegador sem armazenamento: vale só nesta tela */
     }
+  }, []);
+
+  // limpou a busca feita por "idêntico" → volta ao modo de costume
+  const setTexto = useCallback((t: string) => {
+    setTextoState(t);
+    if (!t) setModoState((m) => (m === 'igual' ? lerModo() : m));
+  }, []);
+
+  const buscarIguais = useCallback((t: string) => {
+    setTextoState(t);
+    setModoState('igual');
   }, []);
 
   const indice = useMemo(() => {
@@ -76,17 +93,19 @@ export function useBuscaHistorico<T extends { id: string; descricao_raw: string 
     (t: T) => {
       if (!termo) return true;
       const desc = indice.get(t.id) ?? normalizarBusca(t.descricao_raw);
+      if (modo === 'igual') return desc === termo;
       return modo === 'comeca' ? desc.startsWith(termo) : desc.includes(termo);
     },
     [termo, modo, indice],
   );
 
-  return { texto, setTexto, modo, setModo, termo, ativa: termo !== '', combina };
+  return { texto, setTexto, modo, setModo, termo, ativa: termo !== '', combina, buscarIguais };
 }
 
-/** "começando por “pix”" / "com “pix”" — o critério em palavras, pros avisos. */
+/** "começando por “pix”" / "com “pix”" / "idêntico a “…”" — o critério em palavras, pros avisos. */
 export function criterioEmTexto(busca: Pick<BuscaHistoricoEstado, 'texto' | 'modo'>): string {
   const t = `“${busca.texto.trim()}”`;
+  if (busca.modo === 'igual') return `idêntico a ${t}`;
   return busca.modo === 'comeca' ? `começando por ${t}` : `com ${t}`;
 }
 
@@ -111,7 +130,16 @@ export function acharTrecho(texto: string, termo: string, modo: ModoBusca): [num
     for (let k = 0; k < n.length; k++) origem.push(i);
     norm += n;
   }
-  const pos = modo === 'comeca' ? (norm.startsWith(termo) ? 0 : -1) : norm.indexOf(termo);
+  const pos =
+    modo === 'igual'
+      ? norm.trimEnd() === termo
+        ? 0
+        : -1
+      : modo === 'comeca'
+        ? norm.startsWith(termo)
+          ? 0
+          : -1
+        : norm.indexOf(termo);
   if (pos < 0) return null;
   const ini = origem[pos];
   const fim = origem[pos + termo.length - 1];
