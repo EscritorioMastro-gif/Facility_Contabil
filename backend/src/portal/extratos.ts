@@ -33,6 +33,7 @@ import {
 } from '../statements/router.js';
 import { gravarTransferencias, separarEscolhasDoCliente } from '../classificacoes/sistema.js';
 import { empresasDoLogin, exigirEmpresa } from './acesso.js';
+import { agendarDoExtrato } from '../painel/gerarSozinho.js';
 import { paraAprovacao, paraExtrato, paraLancamento, STMT_COLS_PORTAL, TXN_COLS_PORTAL } from './formato.js';
 
 const upload = multer({
@@ -323,6 +324,8 @@ portalExtratosRouter.post('/:id/aprovacao', async (req, res, next) => {
 
     const atualizado = await extratoDoLogin(admin, userId, req.params.id);
     res.json({ statement: paraExtrato(atualizado) });
+    // aprovou 100% e as classificações já têm conta: o arquivo do Domínio sai sozinho
+    agendarDoExtrato(admin, req.params.id);
   } catch (err) {
     next(err);
   }

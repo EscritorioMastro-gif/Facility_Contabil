@@ -22,7 +22,9 @@ import {
  * cada empresa ativa no mês escolhido — pendente de classificação (nenhum
  * extrato), faltam lançamentos a classificar, falta gerar, ou preenchido 100%
  * com o arquivo do Domínio já na pasta "Extratos do Facility" da Conferência
- * Contábil — e os 6 meses até ele, pra ver o atraso de cada uma.
+ * Contábil — e os 6 meses até ele, pra ver o atraso de cada uma. O extrato
+ * que o sistema não conseguiu gerar sozinho mostra o motivo (gerarSozinho.ts
+ * no backend).
  */
 
 const JANELA = 6;
@@ -282,6 +284,12 @@ function ChavePastaCard() {
             Qualquer PC que abrir a Conferência Contábil traz sozinho os arquivos gerados para a pasta{' '}
             <span className="font-medium text-slate-700">Extratos do Facility</span>. Ele usa esta chave, que só serve para
             baixar os arquivos do Domínio.
+          </p>
+          <p className="mt-1 text-slate-500">
+            O arquivo também é <span className="font-medium text-slate-700">gerado sozinho</span> quando o cliente aprova o
+            extrato 100% classificado e cada classificação já tem conta de um mês gerado antes. Se faltar conta, o extrato
+            fica em “falta gerar” com o motivo: puxe para a Importação, ponha a conta e gere — no mês seguinte ele vai
+            sozinho.
           </p>
           <p className="mt-2 text-slate-600">
             {!chave

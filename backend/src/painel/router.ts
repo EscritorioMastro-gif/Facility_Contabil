@@ -15,6 +15,7 @@ import { escritorioDe, souAdminDoEscritorio } from '../lib/escritorio.js';
 import { badRequest, forbidden } from '../lib/httpError.js';
 import { mapPgrstError } from '../lib/pgrst.js';
 import { mesesEntre, situacaoDoMes, type ExtratoPainel } from './situacao.js';
+import { agendarGerarProntos } from './gerarSozinho.js';
 
 function db(req: { supabase?: SupabaseClient }): SupabaseClient {
   if (!req.supabase) throw new Error('supabase client ausente (falta requireAuth?)');
@@ -40,6 +41,13 @@ painelRouter.get('/', async (req, res, next) => {
     if (de > ate) throw badRequest('O mês inicial tem que vir antes do final.');
     const meses = mesesEntre(de, ate);
     if (meses.length > MAX_MESES) throw badRequest(`Escolha no máximo ${MAX_MESES} meses.`);
+
+    // abriu o painel: gera sozinho o que ficou pronto (sem esperar; a tela atualiza a cada minuto)
+    try {
+      agendarGerarProntos(adminDe(req), escritorioDe(req));
+    } catch {
+      /* sem a chave de serviço não há geração sozinha */
+    }
 
     const [empresas, extratos] = await Promise.all([
       supabase

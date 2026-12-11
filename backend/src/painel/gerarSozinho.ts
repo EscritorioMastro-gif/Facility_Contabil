@@ -1,0 +1,582 @@
+/**
+ * Arquivo do Domínio gerado sozinho — pedido de 2026-12-11: "gere o arquivo
+ * sozinho quando estiver em 100%"; "o cliente classifica a primeira vez, na
+ * importação eu coloco a conta contábil; se no próximo mês ele classificou e
+ * essas classificações já têm conta, gere o arquivo sozinho; se não tiver a
+ * conta, segurar pra eu colocar".
+ *
+ * Quando: extrato do módulo Classificações, 100% classificado e aprovado pelo
+ * cliente (aprovação inteira, sem alteração depois). Extrato do módulo
+ * Importação nunca entra: lá a conta vem da descrição (memória). Aqui a conta
+ * de cada lançamento vem SÓ da classificação que o cliente escolheu — nunca
+ * da descrição do extrato (decisão do usuário, 2026-12-11) — pelo que o
+ * escritório pôs nos arquivos JÁ GERADOS do mesmo cliente pelo Classificações
+ * (migration 0042, historico_contas_classificacao):
+ *   - a conta da classificação no mês gerado mais recente em que ela apareceu;
+ *   - nesse mês ela foi para mais de uma conta → a usada mais vezes; empate →
+ *     segura;
+ *   - classificação que nunca foi gerada com conta → segura.
+ * Segurou = o extrato fica onde está, com o motivo (statements.auto_motivo),
+ * que o Painel do mês mostra; o escritório puxa à mão, põe a conta, gera — e
+ * no mês seguinte a classificação já tem conta.
+ *
+ * O resto do cabeçalho é o da última vez do mesmo cliente (de preferência da
+ * mesma conta bancária): conta do banco, códigos de histórico, lote e o modo
+ * do complemento; o saldo inicial é o do cadastro, como no "Puxar". Os
+ * arquivos saem na ordem dos meses (o saldo do cadastro anda a cada arquivo):
+ * extrato com um anterior do mesmo cliente ainda não gerado espera; extrato
+ * que ficou para trás (já há um mês mais novo gerado) segura para o escritório.
+ *
+ * Gera pelo mesmo caminho do botão (statements/gerarArquivo.ts), com
+ * export_files.automatico = true. Quem dispara: a aprovação do cliente
+ * (portal), a busca do PC da pasta (a cada 10 minutos — pega também o mês
+ * seguinte de um arquivo que o escritório acabou de gerar) e o Painel do mês.
+ * Não tenta de novo o que já tentou enquanto nada mudou (aprovação,
+ * classificação, sistema ou um arquivo novo do cliente).
+ */
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { HttpError } from '../lib/httpError.js';
+import { lerTodas, mapPgrstError } from '../lib/pgrst.js';
+import { logger } from '../lib/logger.js';
+import { contasDasTransferencias, gerarArquivoDominio } from '../statements/gerarArquivo.js';
+import { FALHOU_SOZINHO } from './situacao.js';
+
+// --------------------------------------------------------------------------- #
+// regra da conta (pura)
+// --------------------------------------------------------------------------- #
+
+/** Quantas vezes a classificação foi para a conta num mês já gerado (historico_contas_classificacao). */
+export type HistoricoConta = {
+  classificacao_id: string;
+  conta_contabil: string;
+  /** AAAA-MM-DD — fim do período do extrato (o mês) */
+  competencia: string;
+  /** ISO em UTC (…Z) — o arquivo mais novo desse mês */
+  gerado_em: string;
+  /** lançamentos nessa conta nesse mês */
+  usos: number;
+};
+
+export type LinhaAuto = {
+  id: string;
+  ordem: number;
+  data: string;
+  valor: string | number;
+  direction: string;
+  classificacao_id: string | null;
+  conta_contabil: string | null;
+  hist_code: string | null;
+  ignorado: boolean | null;
+  regra_sistema: string | null;
+  transferencia_par_id: string | null;
+};
+
+export type Falta = {
+  classificacao_id: string;
+  nome: string;
+  lancamentos: number;
+  /** vazio = a classificação nunca teve conta; senão as contas empatadas no último mês */
+  contas: string[];
+};
+
+/** Transferência entre contas com par: a conta é a do outro banco (gerarArquivo), não da classificação. */
+const ehTransferenciaComPar = (l: Pick<LinhaAuto, 'regra_sistema' | 'transferencia_par_id'>) =>
+  l.regra_sistema === 'transferencia' && !!l.transferencia_par_id;
+
+/** A conta da classificação: a do último mês gerado; duas contas nesse mês → a mais usada; empate → nenhuma. */
+export function contaDaClassificacao(hs: HistoricoConta[]): { conta: string } | { contas: string[] } {
+  const validos = hs.filter((h) => String(h.conta_contabil ?? '').trim());
+  if (!validos.length) return { contas: [] };
+  const ultimo = validos.reduce((m, h) => (h.competencia > m ? h.competencia : m), '');
+  const usos = new Map<string, number>();
+  for (const h of validos) {
+    if (h.competencia === ultimo) usos.set(h.conta_contabil.trim(), (usos.get(h.conta_contabil.trim()) ?? 0) + (h.usos || 1));
+  }
+  const [primeira, segunda] = [...usos].sort((a, b) => b[1] - a[1]);
+  if (primeira && (!segunda || primeira[1] > segunda[1])) return { conta: primeira[0] };
+  const max = primeira?.[1] ?? 0;
+  return { contas: [...usos].filter(([, n]) => n === max).map(([c]) => c).sort() };
+}
+
+/**
+ * A conta de cada lançamento ativo pela classificação dele (regra no topo do
+ * arquivo; a descrição não entra). contas = id do lançamento → conta;
+ * faltam = o que segura.
+ */
+export function contasPelaClassificacao(
+  linhas: LinhaAuto[],
+  historico: HistoricoConta[],
+  nomes: Map<string, string>,
+): { contas: Map<string, string>; faltam: Falta[] } {
+  const porClasse = new Map<string, HistoricoConta[]>();
+  for (const h of historico) {
+    const l = porClasse.get(h.classificacao_id) ?? [];
+    l.push(h);
+    porClasse.set(h.classificacao_id, l);
+  }
+  const decididas = new Map<string, ReturnType<typeof contaDaClassificacao>>();
+
+  const contas = new Map<string, string>();
+  const faltam = new Map<string, Falta>();
+  for (const l of linhas) {
+    if (l.ignorado || ehTransferenciaComPar(l) || !l.classificacao_id) continue;
+    const id = l.classificacao_id;
+    if (!decididas.has(id)) decididas.set(id, contaDaClassificacao(porClasse.get(id) ?? []));
+    const d = decididas.get(id)!;
+    if ('conta' in d) {
+      contas.set(l.id, d.conta);
+      continue;
+    }
+    const f = faltam.get(id) ?? { classificacao_id: id, nome: nomes.get(id) ?? 'sem nome', lancamentos: 0, contas: d.contas };
+    f.lancamentos += 1;
+    faltam.set(id, f);
+  }
+  return { contas, faltam: [...faltam.values()].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')) };
+}
+
+const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
+
+/** O texto que o Painel do mês mostra no extrato segurado por falta de conta. */
+export function motivoDasFaltas(faltam: Falta[]): string {
+  const novas = faltam.filter((f) => !f.contas.length);
+  const varias = faltam.filter((f) => f.contas.length);
+  const partes: string[] = [];
+  if (novas.length) {
+    partes.push(
+      `Classificação ainda sem conta: ${novas.map((f) => `${f.nome} (${plural(f.lancamentos, 'lançamento', 'lançamentos')})`).join(', ')}`,
+    );
+  }
+  if (varias.length) {
+    partes.push(
+      `Classificação dividida por igual entre contas no último mês gerado: ${varias
+        .map((f) => `${f.nome} (${plural(f.lancamentos, 'lançamento', 'lançamentos')}; contas ${f.contas.join(' e ')})`)
+        .join(', ')}`,
+    );
+  }
+  return `${partes.join('. ')}. Puxe para a Importação e ponha a conta: nos próximos meses vai sozinho.`.slice(0, 1000);
+}
+
+// --------------------------------------------------------------------------- #
+// cabeçalho (conta do banco etc.) pela última vez do cliente (pura)
+// --------------------------------------------------------------------------- #
+
+export type ExtratoAuto = {
+  id: string;
+  client_id: string;
+  period_start: string | null;
+  period_end: string | null;
+  created_at: string;
+  status: string;
+  conta_chave: string | null;
+  banco_conta_contabil: string | null;
+  hist_code_entrada: string | null;
+  hist_code_saida: string | null;
+  lote_numero: number | null;
+  complemento_modo: string | null;
+  aprovado_em?: string | null;
+  aprovado_pendentes?: number | null;
+  classificacao_alterada_em?: string | null;
+  sistema_alterou_em?: string | null;
+  auto_tentado_em?: string | null;
+  auto_motivo?: string | null;
+};
+
+export type ClienteAuto = {
+  id: string;
+  saldo_inicial: number | string | null;
+  banco_conta_contabil: string | null;
+  hist_code_entrada: string | null;
+  hist_code_saida: string | null;
+};
+
+export type Cabecalho = {
+  banco_conta_contabil: string;
+  hist_code_entrada: string;
+  hist_code_saida: string;
+  lote_numero: number;
+  complemento_modo: string;
+};
+
+const txt = (v: unknown) => String(v ?? '').trim();
+const mesAno = (dia: string) => `${dia.slice(5, 7)}/${dia.slice(0, 4)}`;
+
+/** Dia que ordena os extratos (o mesmo "mês do extrato" do Painel). */
+export const diaDoExtrato = (e: Pick<ExtratoAuto, 'period_start' | 'period_end' | 'created_at'>) =>
+  e.period_start ?? e.period_end ?? e.created_at.slice(0, 10);
+
+/**
+ * gerados = extratos já gerados do cliente, do mais novo para o mais velho.
+ * Conta bancária nova (outra conta_chave que nunca foi gerada) ou extrato sem
+ * conta reconhecida num cliente de mais de um banco → segura: a conta do banco
+ * se escolhe à mão na primeira vez.
+ */
+export function cabecalhoDoExtrato(
+  x: ExtratoAuto,
+  gerados: ExtratoAuto[],
+  cliente: ClienteAuto,
+): { cabecalho: Cabecalho } | { motivo: string } {
+  const mesmaConta = x.conta_chave ? gerados.find((g) => g.conta_chave === x.conta_chave) : undefined;
+  if (!mesmaConta) {
+    if (x.conta_chave && gerados.some((g) => g.conta_chave && g.conta_chave !== x.conta_chave)) {
+      return {
+        motivo:
+          'Conta bancária nova deste cliente: puxe para a Importação à mão na primeira vez, para escolher a conta contábil do banco.',
+      };
+    }
+    const bancos = new Set(gerados.map((g) => txt(g.banco_conta_contabil)).filter(Boolean));
+    if (bancos.size > 1) {
+      return {
+        motivo:
+          'O cliente tem mais de uma conta de banco e não deu para saber de qual é este extrato: puxe para a Importação à mão.',
+      };
+    }
+  }
+  const base = mesmaConta ?? gerados[0];
+  const banco = txt(mesmaConta?.banco_conta_contabil) || txt(x.banco_conta_contabil) || txt(base?.banco_conta_contabil) || txt(cliente.banco_conta_contabil);
+  if (!banco) return { motivo: 'Falta a conta contábil do banco (Cadastros → Clientes).' };
+  const histE = txt(base?.hist_code_entrada) || txt(x.hist_code_entrada) || txt(cliente.hist_code_entrada);
+  const histS = txt(base?.hist_code_saida) || txt(x.hist_code_saida) || txt(cliente.hist_code_saida);
+  if (!histE || !histS) return { motivo: 'Faltam os códigos de histórico de entrada e saída (Cadastros → Clientes).' };
+  return {
+    cabecalho: {
+      banco_conta_contabil: banco,
+      hist_code_entrada: histE,
+      hist_code_saida: histS,
+      lote_numero: base?.lote_numero ?? 1,
+      complemento_modo: txt(base?.complemento_modo) || 'extrato_classificacao',
+    },
+  };
+}
+
+/**
+ * Mês que ficou para trás: o cliente já tem um extrato MAIS NOVO gerado. O
+ * saldo do cadastro já andou para depois dele — gerar sozinho poria o saldo
+ * inicial errado e ainda empurraria o saldo. Segura para o escritório.
+ */
+export function motivoMesParaTras(x: ExtratoAuto, gerados: ExtratoAuto[]): string | null {
+  const novo = gerados.filter((g) => g.id !== x.id && diaDoExtrato(g) > diaDoExtrato(x)).sort((a, b) => diaDoExtrato(b).localeCompare(diaDoExtrato(a)))[0];
+  if (!novo) return null;
+  return `Este mês ficou para trás: o extrato de ${mesAno(diaDoExtrato(novo))} deste cliente já foi gerado, e o saldo do cadastro já está depois dele. Puxe para a Importação, confira o saldo inicial e gere à mão.`;
+}
+
+/** Aprovação inteira (sem pendentes) e nada mudado depois dela. */
+export const aprovadoInteiro = (x: ExtratoAuto) =>
+  !!x.aprovado_em &&
+  (x.aprovado_pendentes ?? 0) === 0 &&
+  (!x.classificacao_alterada_em || x.classificacao_alterada_em <= x.aprovado_em);
+
+/** Já tentou depois da última mudança que poderia destravar? Então não tenta de novo. */
+export function jaTentouSemMudanca(x: ExtratoAuto, ultimoArquivoDoEscritorio: string | null): boolean {
+  if (!x.auto_tentado_em) return false;
+  const mudancas = [x.aprovado_em, x.classificacao_alterada_em, x.sistema_alterou_em, ultimoArquivoDoEscritorio].filter(
+    (v): v is string => !!v,
+  );
+  return mudancas.every((m) => new Date(m).getTime() <= new Date(x.auto_tentado_em!).getTime());
+}
+
+// --------------------------------------------------------------------------- #
+// a varredura
+// --------------------------------------------------------------------------- #
+
+const COLS_EXTRATO =
+  'id, client_id, period_start, period_end, created_at, status, conta_chave, banco_conta_contabil, hist_code_entrada, hist_code_saida, lote_numero, complemento_modo, aprovado_em, aprovado_pendentes, classificacao_alterada_em, sistema_alterou_em, auto_tentado_em, auto_motivo';
+const COLS_LINHA =
+  'id, ordem, data, valor, direction, classificacao_id, conta_contabil, hist_code, ignorado, regra_sistema, transferencia_par_id';
+const AINDA_NAO_GERADOS = ['parsing', 'classificacao', 'revisao'];
+
+export type ResultadoVarredura = { gerados: string[]; segurados: string[] };
+
+type Resultado = 'gerado' | 'segurado' | 'nao_pronto';
+
+async function segurar(
+  admin: SupabaseClient,
+  escritorioId: string,
+  id: string,
+  motivo: string,
+  { tentativa = true }: { tentativa?: boolean } = {},
+) {
+  const { error } = await admin
+    .from('statements')
+    .update({
+      auto_motivo: motivo.slice(0, 1000),
+      ...(tentativa ? { auto_tentado_em: new Date().toISOString() } : {}),
+    })
+    .eq('id', id)
+    .eq('owner_id', escritorioId);
+  if (error) throw mapPgrstError(error, 'anotar por que o extrato não foi gerado sozinho');
+}
+
+async function marcarTentativa(admin: SupabaseClient, escritorioId: string, id: string) {
+  const { error } = await admin
+    .from('statements')
+    .update({ auto_tentado_em: new Date().toISOString() })
+    .eq('id', id)
+    .eq('owner_id', escritorioId);
+  if (error) throw mapPgrstError(error, 'anotar a tentativa de gerar sozinho');
+}
+
+async function lerHistorico(admin: SupabaseClient, escritorioId: string, clientId: string) {
+  return lerTodas<HistoricoConta>(
+    (de, ate) =>
+      admin.rpc('historico_contas_classificacao', { p_owner: escritorioId, p_client: clientId, p_de: de, p_ate: ate }) as unknown as PromiseLike<{
+        data: HistoricoConta[] | null;
+        error: never;
+      }>,
+    'ler as contas das classificações',
+  );
+}
+
+async function tentarExtrato(
+  admin: SupabaseClient,
+  escritorioId: string,
+  x: ExtratoAuto,
+  ctx: Contexto,
+): Promise<Resultado> {
+  const linhas = await lerTodas<LinhaAuto>(
+    (de, ate) =>
+      admin.from('transactions').select(COLS_LINHA).eq('statement_id', x.id).eq('owner_id', escritorioId).order('ordem').range(de, ate),
+    'ler os lançamentos',
+  );
+  const ativos = linhas.filter((l) => !l.ignorado);
+  if (!ativos.length || ativos.some((l) => !l.classificacao_id)) return 'nao_pronto';
+
+  const ids = [...new Set(ativos.map((l) => l.classificacao_id!))];
+  const { data: classes, error: cErr } = await admin.from('classificacoes').select('id, nome').in('id', ids);
+  if (cErr) throw mapPgrstError(cErr, 'ler as classificações');
+  const nomes = new Map((classes ?? []).map((c) => [String(c.id), String(c.nome)]));
+
+  const { contas, faltam } = contasPelaClassificacao(ativos, ctx.historico, nomes);
+  if (faltam.length) {
+    await segurar(admin, escritorioId, x.id, motivoDasFaltas(faltam));
+    return 'segurado';
+  }
+  const cab = cabecalhoDoExtrato(x, ctx.gerados, ctx.cliente);
+  if ('motivo' in cab) {
+    await segurar(admin, escritorioId, x.id, cab.motivo);
+    return 'segurado';
+  }
+  try {
+    await contasDasTransferencias(admin, ativos, cab.cabecalho.banco_conta_contabil);
+  } catch (e) {
+    if (e instanceof HttpError) {
+      await segurar(admin, escritorioId, x.id, e.message);
+      return 'segurado';
+    }
+    throw e;
+  }
+
+  // daqui em diante o extrato é da Importação: só um pedido leva (status ainda 'classificacao')
+  const agora = new Date().toISOString();
+  const { data: pego, error: uErr } = await admin
+    .from('statements')
+    .update({
+      ...cab.cabecalho,
+      saldo_inicial: Number(ctx.cliente.saldo_inicial ?? 0),
+      status: 'revisao',
+      auto_motivo: null,
+      auto_tentado_em: agora,
+    })
+    .eq('id', x.id)
+    .eq('owner_id', escritorioId)
+    .eq('status', 'classificacao')
+    .select('id')
+    .maybeSingle();
+  if (uErr) throw mapPgrstError(uErr, 'puxar o extrato para a Importação');
+  if (!pego) return 'nao_pronto';
+
+  const histDe = (l: LinhaAuto) => (l.direction === 'entrada' ? cab.cabecalho.hist_code_entrada : cab.cabecalho.hist_code_saida);
+  const { error: aErr } = await admin.rpc('aplicar_contas_automaticas', {
+    p_owner: escritorioId,
+    p_statement: x.id,
+    p_contas: ativos
+      .filter((l) => contas.has(l.id) || !txt(l.hist_code))
+      .map((l) => ({ id: l.id, conta_contabil: contas.get(l.id) ?? txt(l.conta_contabil), hist_code: histDe(l) })),
+  });
+  try {
+    if (aErr) throw mapPgrstError(aErr, 'gravar as contas nos lançamentos');
+    await gerarArquivoDominio(admin, { statementId: x.id, escritorioId, geradoPor: escritorioId, automatico: true });
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    logger.warn({ err: e, statementId: x.id }, 'geração sozinha: o arquivo não saiu (o extrato ficou na Importação)');
+    await segurar(admin, escritorioId, x.id, `${FALHOU_SOZINHO} ${msg} O extrato ficou na Importação.`);
+    return 'segurado';
+  }
+  logger.info({ statementId: x.id }, 'arquivo do Domínio gerado sozinho');
+  return 'gerado';
+}
+
+type Contexto = { cliente: ClienteAuto; gerados: ExtratoAuto[]; historico: HistoricoConta[]; ultimoArquivo: string | null };
+
+async function carregarCliente(admin: SupabaseClient, escritorioId: string, cid: string): Promise<Contexto | null> {
+  const { data: cliente, error: clErr } = await admin
+    .from('clients')
+    .select('id, saldo_inicial, banco_conta_contabil, hist_code_entrada, hist_code_saida')
+    .eq('id', cid)
+    .eq('owner_id', escritorioId)
+    .maybeSingle();
+  if (clErr) throw mapPgrstError(clErr, 'ler o cliente');
+  if (!cliente) return null;
+  const gerados = (
+    await lerTodas<ExtratoAuto>(
+      (de, ate) =>
+        admin
+          .from('statements')
+          .select(COLS_EXTRATO)
+          .eq('owner_id', escritorioId)
+          .eq('client_id', cid)
+          .eq('status', 'gerado')
+          .order('id')
+          .range(de, ate),
+      'ler os extratos já gerados',
+    )
+  ).sort((a, b) => diaDoExtrato(b).localeCompare(diaDoExtrato(a)));
+  const historico = await lerHistorico(admin, escritorioId, cid);
+  // o arquivo mais novo do cliente que ensinou conta (ISO em UTC: compara como texto)
+  const ultimoArquivo = historico.reduce<string | null>((m, h) => (!m || h.gerado_em > m ? h.gerado_em : m), null);
+  return { cliente: cliente as ClienteAuto, gerados, historico, ultimoArquivo };
+}
+
+async function varrer(admin: SupabaseClient, escritorioId: string, clientId?: string): Promise<ResultadoVarredura> {
+  const out: ResultadoVarredura = { gerados: [], segurados: [] };
+  const candidatos = (
+    await lerTodas<ExtratoAuto>((de, ate) => {
+      let q = admin
+        .from('statements')
+        .select(COLS_EXTRATO)
+        .eq('owner_id', escritorioId)
+        .eq('origem_modulo', 'classificacao')
+        .eq('status', 'classificacao')
+        .not('aprovado_em', 'is', null);
+      if (clientId) q = q.eq('client_id', clientId);
+      return q.order('id').range(de, ate);
+    }, 'procurar extratos prontos para gerar')
+  ).filter(aprovadoInteiro);
+  if (!candidatos.length) return out;
+
+  // filtro barato: nada mudou no extrato e nenhum arquivo novo no escritório desde a última tentativa
+  const { data: ult, error: eErr } = await admin
+    .from('export_files')
+    .select('gerado_em')
+    .eq('owner_id', escritorioId)
+    .order('gerado_em', { ascending: false })
+    .limit(1);
+  if (eErr) throw mapPgrstError(eErr, 'ler o último arquivo gerado');
+  const ultimoDoEscritorio = (ult?.[0]?.gerado_em as string | undefined) ?? null;
+  const aTentar = candidatos.filter((x) => !jaTentouSemMudanca(x, ultimoDoEscritorio));
+  if (!aTentar.length) return out;
+
+  const clientes = [...new Set(aTentar.map((x) => x.client_id))].sort();
+  const pendentes = await lerTodas<ExtratoAuto>(
+    (de, ate) =>
+      admin
+        .from('statements')
+        .select(COLS_EXTRATO)
+        .eq('owner_id', escritorioId)
+        .in('client_id', clientes)
+        .in('status', AINDA_NAO_GERADOS)
+        .order('id')
+        .range(de, ate),
+    'ler os extratos ainda não gerados',
+  );
+
+  for (const cid of clientes) {
+    try {
+      let ctx: Contexto | null | undefined;
+      const geradosAgora = new Set<string>();
+      const doCliente = aTentar.filter((x) => x.client_id === cid).sort((a, b) => diaDoExtrato(a).localeCompare(diaDoExtrato(b)));
+      for (const x of doCliente) {
+        const anterior = pendentes
+          .filter((y) => y.client_id === cid && y.id !== x.id && !geradosAgora.has(y.id) && diaDoExtrato(y) < diaDoExtrato(x))
+          .sort((a, b) => diaDoExtrato(a).localeCompare(diaDoExtrato(b)))[0];
+        if (anterior) {
+          // sem marcar a tentativa: tenta de novo assim que o anterior sair (gerado aqui ou à mão)
+          const motivo = `Esperando o extrato de ${mesAno(diaDoExtrato(anterior))} deste cliente ser gerado: os arquivos saem na ordem dos meses (o saldo do banco anda a cada arquivo).`;
+          if (x.auto_motivo !== motivo) await segurar(admin, escritorioId, x.id, motivo, { tentativa: false });
+          out.segurados.push(x.id);
+          continue;
+        }
+        if (ctx === undefined) ctx = await carregarCliente(admin, escritorioId, cid);
+        if (!ctx) break;
+        if (jaTentouSemMudanca(x, ctx.ultimoArquivo)) {
+          // o arquivo novo do escritório foi de outro cliente: só anota que olhou
+          await marcarTentativa(admin, escritorioId, x.id);
+          continue;
+        }
+        const paraTras = motivoMesParaTras(x, ctx.gerados);
+        if (paraTras) {
+          await segurar(admin, escritorioId, x.id, paraTras);
+          out.segurados.push(x.id);
+          continue;
+        }
+        const r = await tentarExtrato(admin, escritorioId, x, ctx);
+        if (r === 'gerado') {
+          geradosAgora.add(x.id);
+          out.gerados.push(x.id);
+          ctx.gerados.unshift({ ...x, status: 'gerado' });
+        } else if (r === 'segurado') out.segurados.push(x.id);
+      }
+    } catch (e) {
+      logger.warn({ err: e, clientId: cid }, 'geração sozinha: falhou neste cliente (segue com os outros)');
+    }
+  }
+  return out;
+}
+
+// uma varredura por escritório de cada vez; pedido no meio = roda de novo no fim
+const rodando = new Map<string, Promise<ResultadoVarredura>>();
+const deNovo = new Set<string>();
+
+/**
+ * Gera sozinho o que estiver pronto no escritório (ou só no cliente). Nunca
+ * deixa erro escapar pra quem chamou: o motivo fica no extrato / no log.
+ */
+export function gerarProntos(
+  admin: SupabaseClient,
+  escritorioId: string,
+  opts: { clientId?: string } = {},
+): Promise<ResultadoVarredura> {
+  const atual = rodando.get(escritorioId);
+  if (atual) {
+    deNovo.add(escritorioId);
+    return atual;
+  }
+  const p = (async () => {
+    const total: ResultadoVarredura = { gerados: [], segurados: [] };
+    let clientId = opts.clientId;
+    do {
+      deNovo.delete(escritorioId);
+      try {
+        const r = await varrer(admin, escritorioId, clientId);
+        total.gerados.push(...r.gerados);
+        total.segurados.push(...r.segurados);
+      } catch (e) {
+        logger.warn({ err: e }, 'geração sozinha: a varredura falhou');
+      }
+      clientId = undefined; // pedido que chegou no meio: olha o escritório inteiro
+    } while (deNovo.has(escritorioId));
+    return total;
+  })().finally(() => rodando.delete(escritorioId));
+  rodando.set(escritorioId, p);
+  return p;
+}
+
+/** Dispara sem esperar (depois de responder a quem pediu). */
+export function agendarGerarProntos(admin: SupabaseClient, escritorioId: string, opts: { clientId?: string } = {}): void {
+  setImmediate(() => {
+    void gerarProntos(admin, escritorioId, opts);
+  });
+}
+
+/** Do extrato (aprovação do cliente): acha o escritório e o cliente e dispara. */
+export function agendarDoExtrato(admin: SupabaseClient, statementId: string): void {
+  setImmediate(() => {
+    void (async () => {
+      try {
+        const { data } = await admin.from('statements').select('owner_id, client_id').eq('id', statementId).maybeSingle();
+        if (data?.owner_id) await gerarProntos(admin, String(data.owner_id), { clientId: String(data.client_id) });
+      } catch (e) {
+        logger.warn({ err: e, statementId }, 'geração sozinha: não deu para disparar pela aprovação');
+      }
+    })();
+  });
+}

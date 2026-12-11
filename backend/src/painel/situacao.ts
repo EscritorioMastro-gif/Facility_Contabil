@@ -26,6 +26,10 @@ export type ExtratoPainel = {
   na_pasta_em: string | null;
   na_pasta_pc: string | null;
   na_pasta_nome: string | null;
+  /** por que o sistema não gerou sozinho (migration 0042) */
+  auto_motivo?: string | null;
+  /** o último arquivo foi gerado sozinho, sem clique (migration 0042) */
+  automatico?: boolean | null;
 };
 
 /**
@@ -43,6 +47,9 @@ const ORDEM: Situacao[] = ['classificando', 'falta_gerar', 'refazer', 'gerado', 
 
 export type Etapa = { situacao: Situacao; texto: string; faltam: number };
 
+/** Começo do auto_motivo quando o sistema puxou mas o arquivo não saiu (gerarSozinho.ts). */
+export const FALHOU_SOZINHO = 'Não gerou sozinho:';
+
 const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
 const depois = (a: string | null, b: string | null) => !!a && !!b && Date.parse(a) > Date.parse(b);
 
@@ -55,13 +62,22 @@ export function etapaDoExtrato(e: ExtratoPainel): Etapa {
           texto: `Faltam ${plural(e.sem_classificacao, 'lançamento', 'lançamentos')} a classificar`,
           faltam: e.sem_classificacao,
         }
-      : { situacao: 'falta_gerar', texto: 'Classificado 100% — falta gerar o arquivo', faltam: 0 };
+      : {
+          situacao: 'falta_gerar',
+          texto: e.auto_motivo
+            ? `Classificado 100% — não gerou sozinho: ${e.auto_motivo}`
+            : 'Classificado 100% — falta gerar o arquivo',
+          faltam: 0,
+        };
   }
   if (e.status === 'revisao') {
+    // motivo da Classificação (ex.: classificação sem conta) já não vale aqui; só a falha ao gerar sozinho
+    const falhou = e.auto_motivo?.startsWith(FALHOU_SOZINHO) ? e.auto_motivo : null;
     return {
       situacao: 'falta_gerar',
-      texto:
-        e.sem_conta > 0
+      texto: falhou
+        ? `Na Importação — ${falhou}`
+        : e.sem_conta > 0
           ? `Na Importação — ${plural(e.sem_conta, 'lançamento', 'lançamentos')} sem conta`
           : 'Na Importação — pronto para gerar',
       faltam: 0,
@@ -71,8 +87,9 @@ export function etapaDoExtrato(e: ExtratoPainel): Etapa {
   if (e.sistema_alterou_em || depois(e.classificacao_alterada_em, e.gerado_em)) {
     return { situacao: 'refazer', texto: 'Mudou depois de gerado — gere o arquivo de novo', faltam: 0 };
   }
-  if (!e.na_pasta_em) return { situacao: 'gerado', texto: 'Arquivo gerado — falta ir para a pasta', faltam: 0 };
-  return { situacao: 'na_pasta', texto: 'Arquivo na pasta', faltam: 0 };
+  const sozinho = e.automatico ? ' sozinho' : '';
+  if (!e.na_pasta_em) return { situacao: 'gerado', texto: `Arquivo gerado${sozinho} — falta ir para a pasta`, faltam: 0 };
+  return { situacao: 'na_pasta', texto: e.automatico ? 'Arquivo gerado sozinho e na pasta' : 'Arquivo na pasta', faltam: 0 };
 }
 
 export type MesEmpresa = Etapa & { extratos: Array<ExtratoPainel & { etapa: Etapa }> };

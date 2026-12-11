@@ -22,6 +22,7 @@ import { logger } from '../lib/logger.js';
 import { mapPgrstError } from '../lib/pgrst.js';
 import { limitador } from '../middleware/limite.js';
 import { hashChavePasta } from './router.js';
+import { gerarProntos } from './gerarSozinho.js';
 import { nomeNaPasta, type PendentePasta } from './situacao.js';
 
 const EXPORT_BUCKET = 'exports';
@@ -74,6 +75,8 @@ pastaRouter.get('/pendentes', async (req, res, next) => {
     const { desde } = z.object({ desde: MES }).parse(req.query);
     const admin = adminDe(req);
     const owner = escritorioDe(req);
+    // antes de listar: gera sozinho o que ficou pronto (cliente aprovou 100% e as classificações já têm conta)
+    await gerarProntos(admin, owner);
     const { data, error } = await admin.rpc('pasta_pendentes', { p_owner: owner, p_desde: `${desde}-01` });
     if (error) throw mapPgrstError(error, 'listar os arquivos que faltam ir para a pasta');
 

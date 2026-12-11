@@ -36,6 +36,10 @@ export type ExtratoPainel = {
   na_pasta_em: string | null;
   na_pasta_pc: string | null;
   na_pasta_nome: string | null;
+  /** por que o sistema não gerou sozinho (o texto da etapa já traz) */
+  auto_motivo?: string | null;
+  /** o último arquivo saiu sozinho, sem clique */
+  automatico?: boolean | null;
   etapa: Etapa;
 };
 
