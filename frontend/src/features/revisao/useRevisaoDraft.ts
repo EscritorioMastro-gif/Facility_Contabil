@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Transaction } from '@/lib/types';
 import type { TransactionUpdate } from '@/features/statements/api';
+import { origemAoSalvar } from './origemDaConta';
 
 export type RowDraft = {
   conta_contabil: string;
@@ -78,18 +79,17 @@ export function useRevisaoDraft(transactions: Transaction[]) {
       const d = draft.get(t.id);
       const base = initial.get(t.id);
       if (!d || !base || eq(d, base)) continue;
-      // mexeu na classificação → vira 'manual'; só (in)ativou → mantém a origem
-      const mexeuClassif =
-        d.conta_contabil !== base.conta_contabil ||
-        d.hist_code !== base.hist_code ||
-        d.hist_complemento !== base.hist_complemento;
+      // mexeu na classificação → vira 'manual'; só (in)ativou → mantém a origem; a conta que o sistema pôs
+      // só vira "você" se a conta mudou (origemDaConta.ts)
+      const mudouConta = d.conta_contabil !== base.conta_contabil;
+      const mudouHistorico = d.hist_code !== base.hist_code || d.hist_complemento !== base.hist_complemento;
       out.push({
         id: t.id,
         conta_contabil: d.conta_contabil.trim() || null,
         hist_code: d.hist_code.trim(),
         hist_complemento: d.hist_complemento.trim(),
         ignorado: d.ignorado,
-        origem_preenchimento: mexeuClassif ? 'manual' : t.origem_preenchimento,
+        origem_preenchimento: origemAoSalvar(t.origem_preenchimento, mudouConta, mudouHistorico),
       });
     }
     return out;

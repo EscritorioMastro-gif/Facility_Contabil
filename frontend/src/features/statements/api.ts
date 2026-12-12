@@ -186,7 +186,7 @@ export type TransactionUpdate = {
   hist_code: string;
   hist_complemento: string;
   ignorado: boolean;
-  origem_preenchimento: 'vazio' | 'manual' | 'regra' | 'memoria' | 'conferir';
+  origem_preenchimento: Transaction['origem_preenchimento'];
 };
 
 export function useSaveTransactions(statementId: string) {

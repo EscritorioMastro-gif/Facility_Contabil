@@ -46,13 +46,14 @@ function montar(opts: { admin?: boolean } = {}) {
   const banco = makeFakeSupabase(
     (op) => {
       if (op.table === 'clients') {
-        return {
-          data: [
-            { id: A, razao_social: 'ALFA MODAS LTDA', dominio_code: '105' },
-            { id: B, razao_social: 'BETA COMERCIO LTDA', dominio_code: '20' },
-          ],
-          error: null,
-        };
+        const todos = [
+          { id: A, razao_social: 'ALFA MODAS LTDA', dominio_code: '105', cnpj: '11222333000144' },
+          { id: B, razao_social: 'BETA COMERCIO LTDA', dominio_code: '20', cnpj: '55666777000188' },
+        ].filter((c) => filtro(op, 'cnpj') === undefined || c.cnpj === filtro(op, 'cnpj'));
+        return { data: op.single ? (todos[0] ?? null) : todos, error: null };
+      }
+      if (op.table === 'planos_contas_recebidos') {
+        return { data: filtro(op, 'owner_id') === ESC ? [{ client_id: A, marca: 'marca-velha' }] : [], error: null };
       }
       if (op.table === 'pasta_chaves') {
         if (op.verb === 'upsert') {
@@ -227,6 +228,52 @@ describe('/pasta-pc (o PC da Conferência Contábil)', () => {
     expect(marcados).toEqual([
       { na_pasta_em: expect.any(String), na_pasta_pc: 'PCESC1', na_pasta_nome: '(105) Dominio 11-2026 ALFA.txt' },
     ]);
+  });
+
+  it('planos: lista os clientes com a marca do plano que o Facility já tem', async () => {
+    const { app } = montar();
+    const res = await request(app).get('/pasta-pc/planos').set('X-Chave-Pasta', CHAVE);
+    expect(res.status).toBe(200);
+    expect(res.body.clientes).toEqual([
+      { cnpj: '11222333000144', marca: 'marca-velha' },
+      { cnpj: '55666777000188', marca: null },
+    ]);
+    expect((await request(app).get('/pasta-pc/planos')).status).toBe(401);
+  });
+
+  it('planos: grava o plano do cliente pelo CNPJ; CNPJ que não é cliente → 404; plano inválido → 400', async () => {
+    const { app, banco } = montar();
+    const plano = {
+      cnpj: '11222333000144',
+      arquivo: 'ALFA MODAS LTDA - 11222333000144 - Plano de Contas.pdf',
+      marca: 'abc',
+      contas: [
+        { cod: 151, classif: '4.2.2.04.000001', nome: 'ENERGIA ELÉTRICA', sintetica: false },
+        { cod: '100', classif: '4.2.2.04', nome: 'DESPESAS GERAIS', sintetica: true },
+      ],
+    };
+    const ok = await request(app).post('/pasta-pc/planos').set('X-Chave-Pasta', CHAVE).send(plano);
+    expect(ok.status).toBe(200);
+    expect(banco.rpcOps).toContainEqual({
+      fn: 'gravar_plano_contas',
+      args: {
+        p_owner: ESC,
+        p_client: A,
+        p_cnpj: '11222333000144',
+        p_arquivo: plano.arquivo,
+        p_marca: 'abc',
+        p_contas: [
+          { cod: '151', classif: '4.2.2.04.000001', nome: 'ENERGIA ELÉTRICA', sintetica: false },
+          { cod: '100', classif: '4.2.2.04', nome: 'DESPESAS GERAIS', sintetica: true },
+        ],
+      },
+    });
+    expect((await request(app).post('/pasta-pc/planos').set('X-Chave-Pasta', CHAVE).send({ ...plano, cnpj: '99888777000166' })).status).toBe(404);
+    const ruim = await request(app)
+      .post('/pasta-pc/planos')
+      .set('X-Chave-Pasta', CHAVE)
+      .send({ ...plano, contas: [{ cod: 'x1', classif: '4.2', nome: 'A' }] });
+    expect(ruim.status).toBe(400);
   });
 
   it('arquivo de outro escritório ou id inválido: não acha', async () => {

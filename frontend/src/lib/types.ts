@@ -122,7 +122,10 @@ export type Transaction = {
   cod_complemento_hist: string;
   ignorado: boolean;
   regra_id: string | null;
-  origem_preenchimento: 'vazio' | 'manual' | 'regra' | 'memoria' | 'conferir';
+  /** quem pôs a conta: 'manual' = o escritório; 'historico' / 'padrao' = o sistema (mês anterior / outras empresas) */
+  origem_preenchimento: 'vazio' | 'manual' | 'regra' | 'memoria' | 'conferir' | 'historico' | 'padrao';
+  /** por que o sistema pôs essa conta (ex.: "Conta 362 do último mês gerado (10/2026)") — migration 0043 */
+  origem_detalhe?: string | null;
   classificacao_id: string | null;
   /** classificação posta pela memória: 'memoria' = sempre foi essa; 'conferir' = sugestão (já teve outras) */
   classificacao_origem?: 'memoria' | 'conferir' | null;

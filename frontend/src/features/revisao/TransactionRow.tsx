@@ -5,6 +5,7 @@ import { formatDate, formatMoney } from '@/lib/format';
 import type { ComplementoModo, Transaction } from '@/lib/types';
 import { transferenciaDoPar } from '@/features/classificacao/regraSistema';
 import { composeComplemento } from './complemento';
+import { etiquetaDaConta } from './origemDaConta';
 import type { RowDraft } from './useRevisaoDraft';
 
 export const TransactionRow = memo(function TransactionRow({
@@ -37,6 +38,8 @@ export const TransactionRow = memo(function TransactionRow({
   const contaAoEntrar = useRef('');
   const ign = draft.ignorado;
   const transf = transferenciaDoPar(txn);
+  // quem pôs a conta: você / sistema · mês anterior / sistema · padrão / memória / conferir
+  const etiqueta = ign ? null : etiquetaDaConta(txn, draft);
   const cents = Math.round(Number(txn.valor) * 100);
   const preview = composeComplemento(
     complementoModo,
@@ -152,20 +155,9 @@ export const TransactionRow = memo(function TransactionRow({
         </span>
       </td>
       <td className="whitespace-nowrap px-2 py-1 text-center">
-        {txn.origem_preenchimento === 'memoria' && (
-          <span
-            className="chip chip-green"
-            title="Preenchido pela memória (você já classificou essa descrição antes)"
-          >
-            memória
-          </span>
-        )}
-        {txn.origem_preenchimento === 'conferir' && (
-          <span
-            className="chip chip-amber"
-            title="Essa descrição já foi classificada com contas diferentes — confira"
-          >
-            conferir
+        {etiqueta && (
+          <span className={`chip ${etiqueta.chip}`} title={etiqueta.dica}>
+            {etiqueta.rotulo}
           </span>
         )}
       </td>

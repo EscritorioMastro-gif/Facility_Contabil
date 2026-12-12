@@ -133,7 +133,7 @@ export const transactionUpdateSchema = z.object({
     .default('0'),
   ignorado: z.boolean().optional().default(false),
   origem_preenchimento: z
-    .enum(['vazio', 'manual', 'regra', 'memoria', 'conferir'])
+    .enum(['vazio', 'manual', 'regra', 'memoria', 'conferir', 'historico', 'padrao'])
     .optional()
     .default('manual'),
 });

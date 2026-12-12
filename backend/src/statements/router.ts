@@ -35,7 +35,7 @@ const BUCKET = 'statements';
 const STMT_COLS =
   'id, client_id, arquivo_nome, storage_path, formato, banco_id, conta_ofx, period_start, period_end, banco_conta_contabil, hist_code_entrada, hist_code_saida, lote_numero, saldo_inicial, saldo_final, complemento_modo, status, origem_modulo, excel_mapeamento, erro_msg, totais, created_at, updated_at, aprovado_em, aprovado_por_email, aprovado_qtd, aprovado_pendentes, classificacao_alterada_em, titular_doc, conta_chave, conferencia, sistema_alterou_em';
 const TXN_COLS =
-  'id, ordem, data, descricao_raw, valor, direction, conta_contabil, hist_code, hist_complemento, cod_complemento_hist, ignorado, regra_id, origem_preenchimento, classificacao_id, classificacao_origem, aprovado_classificacao_id, regra_sistema, transferencia_par_id, sistema_antes_id, sistema_alterou_em';
+  'id, ordem, data, descricao_raw, valor, direction, conta_contabil, hist_code, hist_complemento, cod_complemento_hist, ignorado, regra_id, origem_preenchimento, origem_detalhe, classificacao_id, classificacao_origem, aprovado_classificacao_id, regra_sistema, transferencia_par_id, sistema_antes_id, sistema_alterou_em';
 
 /**
  * Só o cliente classifica (pedido de 2026-11-24, migration 0031): o login do

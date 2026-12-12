@@ -270,10 +270,17 @@ function montar() {
       return { data: rows.slice(op.args.p_de as number, (op.args.p_ate as number) + 1), error: null };
     }
     if (op.fn === 'aplicar_contas_automaticas') {
-      const contas = op.args.p_contas as Array<{ id: string; conta_contabil: string; hist_code: string }>;
+      const contas = op.args.p_contas as Array<{ id: string; conta_contabil: string; hist_code: string; origem?: string; detalhe?: string | null }>;
       for (const c of contas) {
         const t = tabelas.transactions!.find((l) => l.id === c.id && l.statement_id === op.args.p_statement);
-        if (t) Object.assign(t, { conta_contabil: c.conta_contabil, hist_code: t.hist_code || c.hist_code, origem_preenchimento: 'memoria' });
+        if (t && c.conta_contabil) {
+          Object.assign(t, {
+            conta_contabil: c.conta_contabil,
+            hist_code: t.hist_code || c.hist_code,
+            origem_preenchimento: c.origem === 'padrao' ? 'padrao' : 'historico',
+            origem_detalhe: c.detalhe ?? null,
+          });
+        }
       }
       return { data: contas.length, error: null };
     }
@@ -323,6 +330,11 @@ describe('gerarProntos — a varredura', () => {
       ['PIX JOAO', '10035', '99'], // o histórico que já tinha fica
       ['ESTORNO', null, null], // ignorado: não mexe
     ]);
+    // a Revisão mostra "sistema · mês anterior" e de que mês veio
+    expect(doA.slice(0, 2).map((t) => [t.origem_preenchimento, t.origem_detalhe])).toEqual([
+      ['historico', 'Conta 345 do último mês gerado (10/2026)'],
+      ['historico', 'Conta 10035 do último mês gerado (10/2026)'],
+    ]);
 
     // B: classificação nova → puxado sozinho para a Importação, com o cabeçalho e o motivo
     expect(banco.st('b-nov')).toMatchObject({
@@ -344,6 +356,7 @@ describe('gerarProntos — a varredura', () => {
       ['COMISSAO GERENTE', null, '2'],
     ]);
     expect(doB[2]!.origem_preenchimento).toBe('vazio');
+    expect([doB[0]!.origem_preenchimento, doB[0]!.origem_detalhe]).toEqual(['historico', 'Conta 345 do último mês gerado (10/2026)']);
 
     // C: sai mesmo com outubro ainda na Importação; E: agosto segurado pela regra antiga sai;
     // D: aprovação com pendentes, intocado

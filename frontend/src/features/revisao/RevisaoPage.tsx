@@ -25,10 +25,14 @@ import { useClassificacoes } from '@/features/classificacao/api';
 import { transferenciaDoPar } from '@/features/classificacao/regraSistema';
 import { AvisoSistemaAlterou } from '@/features/classificacao/sistema';
 import { type AlvoEmMassa, BulkBar, type CamposEmMassa, type GrupoAplicarEm } from './BulkBar';
+import { etiquetaDaConta, type TipoOrigem } from './origemDaConta';
 import { TransactionRow } from './TransactionRow';
 import { type RowDraft, useRevisaoDraft } from './useRevisaoDraft';
 
-type Filter = 'todas' | 'entrada' | 'saida' | 'pendentes' | 'conferir' | 'inativadas';
+type Filter = 'todas' | 'entrada' | 'saida' | 'pendentes' | 'conferir' | 'inativadas' | 'sistema' | 'padrao';
+
+/** "sistema" = o sistema pôs a conta (mês anterior ou padrão das empresas) — pedido de 2026-12-12 */
+const PELO_SISTEMA: TipoOrigem[] = ['mes_anterior', 'padrao'];
 
 /**
  * Uma conta por classificação (2026-12-11: "não deixar gravar outra conta depois que defini a 362; se eu
@@ -107,6 +111,7 @@ export function RevisaoPage() {
     let conferir = 0;
     let entradas = 0;
     let saidas = 0;
+    const quem: Record<TipoOrigem, number> = { voce: 0, mes_anterior: 0, padrao: 0, memoria: 0, conferir: 0 };
     for (const t of transactions) {
       const d = get(t.id);
       if (d.ignorado) inut++;
@@ -117,10 +122,13 @@ export function RevisaoPage() {
         if (transferenciaDoPar(t) || (d.conta_contabil.trim() && d.hist_code.trim())) {
           prontos++;
           if (t.origem_preenchimento === 'conferir') conferir++;
+          const e = etiquetaDaConta(t, d);
+          if (e) quem[e.tipo]++;
         } else pend++;
       }
     }
-    return { pend, prontos, inut, conferir, entradas, saidas, ativos: transactions.length - inut };
+    const sistema = quem.mes_anterior + quem.padrao;
+    return { pend, prontos, inut, conferir, entradas, saidas, ativos: transactions.length - inut, quem, sistema };
   }, [transactions, get]);
 
   // busca pelo histórico do extrato: vale junto com a aba (Saídas + "pix" = as saídas de PIX)
@@ -245,6 +253,10 @@ export function RevisaoPage() {
       if (filter === 'pendentes')
         return !d.ignorado && !transferenciaDoPar(t) && !(d.conta_contabil.trim() && d.hist_code.trim());
       if (filter === 'conferir') return !d.ignorado && t.origem_preenchimento === 'conferir';
+      if (filter === 'sistema' || filter === 'padrao') {
+        const e = d.ignorado ? null : etiquetaDaConta(t, d);
+        return !!e && (filter === 'padrao' ? e.tipo === 'padrao' : PELO_SISTEMA.includes(e.tipo));
+      }
       return !d.ignorado && t.direction === filter;
     });
   }, [naBusca, get, filter]);
@@ -572,6 +584,7 @@ export function RevisaoPage() {
           <Metrica rotulo="Conferir" valor={stats.conferir} tom={stats.conferir ? 'amber' : undefined} />
           <Metrica rotulo="Inativados" valor={stats.inut} />
         </div>
+        <QuemPosAConta quem={stats.quem} sistema={stats.sistema} onFiltrar={setFilter} />
         <div className="mt-4 flex items-center gap-3">
           <BarraProgresso feito={stats.prontos} total={stats.ativos} rotulo="Lançamentos prontos" />
           <span className="shrink-0 text-xs font-semibold tabular-nums text-slate-500">
@@ -617,6 +630,8 @@ export function RevisaoPage() {
             { value: 'entrada', label: 'Entradas' },
             { value: 'pendentes', label: 'Pendentes', count: stats.pend },
             ...(stats.conferir ? [{ value: 'conferir' as Filter, label: 'Conferir', count: stats.conferir }] : []),
+            ...(stats.sistema ? [{ value: 'sistema' as Filter, label: 'Pelo sistema', count: stats.sistema }] : []),
+            ...(stats.quem.padrao ? [{ value: 'padrao' as Filter, label: 'Pelo padrão', count: stats.quem.padrao }] : []),
             { value: 'inativadas', label: 'Inativadas', count: stats.inut },
             { value: 'todas', label: 'Todas', count: transactions.length },
           ]}
@@ -670,7 +685,9 @@ export function RevisaoPage() {
               <th className="px-2 py-2">Cód. hist.</th>
               <th className="px-2 py-2">Complemento</th>
               <th className="px-2 py-2">No arquivo →</th>
-              <th className="px-2 py-2 text-center">Memória</th>
+              <th className="px-2 py-2 text-center" title="Quem pôs a conta: você ou o sistema (passe o mouse na etiqueta para ver de onde veio)">
+                Quem pôs
+              </th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -953,5 +970,53 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
       <span className="field-label">{label}</span>
       {children}
     </label>
+  );
+}
+
+/**
+ * Quem pôs a conta dos lançamentos prontos — "você 3 · sistema 251 (mês anterior 233, padrão 18)".
+ * Clicar em "sistema" ou "padrão" filtra a tabela.
+ */
+function QuemPosAConta({
+  quem,
+  sistema,
+  onFiltrar,
+}: {
+  quem: Record<TipoOrigem, number>;
+  sistema: number;
+  onFiltrar: (f: Filter) => void;
+}) {
+  const memoria = quem.memoria + quem.conferir;
+  if (!quem.voce && !sistema && !memoria) return null;
+  return (
+    <p className="mt-4 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-slate-500">
+      <span className="font-semibold text-slate-600">Quem pôs a conta:</span>
+      <span>você {quem.voce}</span>
+      {sistema > 0 && (
+        <>
+          <span aria-hidden>·</span>
+          <span>
+            <button type="button" className="link" onClick={() => onFiltrar('sistema')} title="Ver só as contas que o sistema pôs">
+              sistema {sistema}
+            </button>{' '}
+            (
+            {quem.mes_anterior > 0 && `mês anterior ${quem.mes_anterior}`}
+            {quem.mes_anterior > 0 && quem.padrao > 0 && ', '}
+            {quem.padrao > 0 && (
+              <button type="button" className="link" onClick={() => onFiltrar('padrao')} title="Ver só as contas pelo padrão das empresas">
+                padrão {quem.padrao}
+              </button>
+            )}
+            )
+          </span>
+        </>
+      )}
+      {memoria > 0 && (
+        <>
+          <span aria-hidden>·</span>
+          <span>memória {memoria}</span>
+        </>
+      )}
+    </p>
   );
 }

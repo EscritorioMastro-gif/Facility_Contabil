@@ -96,7 +96,7 @@ const ehTransferenciaComPar = (l: Pick<LinhaAuto, 'regra_sistema' | 'transferenc
   l.regra_sistema === 'transferencia' && !!l.transferencia_par_id;
 
 /** A conta da classificação: a do último mês gerado; duas contas nesse mês → a mais usada; empate → nenhuma. */
-export function contaDaClassificacao(hs: HistoricoConta[]): { conta: string } | { contas: string[] } {
+export function contaDaClassificacao(hs: HistoricoConta[]): { conta: string; competencia: string } | { contas: string[] } {
   const validos = hs.filter((h) => String(h.conta_contabil ?? '').trim());
   if (!validos.length) return { contas: [] };
   const ultimo = validos.reduce((m, h) => (h.competencia > m ? h.competencia : m), '');
@@ -105,21 +105,27 @@ export function contaDaClassificacao(hs: HistoricoConta[]): { conta: string } | 
     if (h.competencia === ultimo) usos.set(h.conta_contabil.trim(), (usos.get(h.conta_contabil.trim()) ?? 0) + (h.usos || 1));
   }
   const [primeira, segunda] = [...usos].sort((a, b) => b[1] - a[1]);
-  if (primeira && (!segunda || primeira[1] > segunda[1])) return { conta: primeira[0] };
+  if (primeira && (!segunda || primeira[1] > segunda[1])) return { conta: primeira[0], competencia: ultimo };
   const max = primeira?.[1] ?? 0;
   return { contas: [...usos].filter(([, n]) => n === max).map(([c]) => c).sort() };
 }
 
+/** "10/2026" de "2026-10-31". */
+const mesAno = (competencia: string) => `${competencia.slice(5, 7)}/${competencia.slice(0, 4)}`;
+
+/** A explicação da conta posta pelo mês anterior (etiqueta "sistema · mês anterior" da Revisão, migration 0043). */
+export const detalheDoHistorico = (conta: string, competencia: string) => `Conta ${conta} do último mês gerado (${mesAno(competencia)})`;
+
 /**
  * A conta de cada lançamento ativo pela classificação dele (regra no topo do
  * arquivo; a descrição não entra). contas = id do lançamento → conta;
- * faltam = o que segura.
+ * detalhes = id do lançamento → de que mês veio; faltam = o que segura.
  */
 export function contasPelaClassificacao(
   linhas: LinhaAuto[],
   historico: HistoricoConta[],
   nomes: Map<string, string>,
-): { contas: Map<string, string>; faltam: Falta[] } {
+): { contas: Map<string, string>; detalhes: Map<string, string>; faltam: Falta[] } {
   const porClasse = new Map<string, HistoricoConta[]>();
   for (const h of historico) {
     const l = porClasse.get(h.classificacao_id) ?? [];
@@ -129,6 +135,7 @@ export function contasPelaClassificacao(
   const decididas = new Map<string, ReturnType<typeof contaDaClassificacao>>();
 
   const contas = new Map<string, string>();
+  const detalhes = new Map<string, string>();
   const faltam = new Map<string, Falta>();
   for (const l of linhas) {
     if (l.ignorado || ehTransferenciaComPar(l) || !l.classificacao_id) continue;
@@ -137,13 +144,14 @@ export function contasPelaClassificacao(
     const d = decididas.get(id)!;
     if ('conta' in d) {
       contas.set(l.id, d.conta);
+      detalhes.set(l.id, detalheDoHistorico(d.conta, d.competencia));
       continue;
     }
     const f = faltam.get(id) ?? { classificacao_id: id, nome: nomes.get(id) ?? 'sem nome', lancamentos: 0, contas: d.contas };
     f.lancamentos += 1;
     faltam.set(id, f);
   }
-  return { contas, faltam: [...faltam.values()].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')) };
+  return { contas, detalhes, faltam: [...faltam.values()].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')) };
 }
 
 const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
@@ -351,6 +359,7 @@ export async function preencherConhecidas(
   ativos: LinhaAuto[],
   contas: Map<string, string>,
   hist: { entrada: string; saida: string },
+  detalhes: Map<string, string> = new Map(),
 ): Promise<void> {
   try {
     const gravar = ativos.filter((l) => contas.has(l.id) && (txt(l.conta_contabil) !== contas.get(l.id) || !txt(l.hist_code)));
@@ -362,6 +371,8 @@ export async function preencherConhecidas(
           id: l.id,
           conta_contabil: contas.get(l.id),
           hist_code: l.direction === 'entrada' ? hist.entrada : hist.saida,
+          origem: 'historico',
+          detalhe: detalhes.get(l.id) ?? null,
         })),
       });
       if (error) throw mapPgrstError(error, 'gravar as contas conhecidas');
@@ -418,7 +429,7 @@ async function tentarExtrato(
   if (cErr) throw mapPgrstError(cErr, 'ler as classificações');
   const nomes = new Map((classes ?? []).map((c) => [String(c.id), String(c.nome)]));
 
-  const { contas, faltam } = contasPelaClassificacao(ativos, ctx.historico, nomes);
+  const { contas, detalhes, faltam } = contasPelaClassificacao(ativos, ctx.historico, nomes);
   const cab = cabecalhoDoExtrato(x, ctx.gerados, ctx.cliente);
   // segurou (falta escolher na mão): as contas conhecidas já ficam nos lançamentos (códigos de histórico da última vez do cliente)
   const segurarPreenchido = async (motivo: string): Promise<Resultado> => {
@@ -426,7 +437,7 @@ async function tentarExtrato(
       'cabecalho' in cab
         ? { entrada: cab.cabecalho.hist_code_entrada, saida: cab.cabecalho.hist_code_saida }
         : { entrada: txt(ctx.cliente.hist_code_entrada) || '138', saida: txt(ctx.cliente.hist_code_saida) || '186' };
-    await preencherConhecidas(admin, escritorioId, x.id, ativos, contas, hist);
+    await preencherConhecidas(admin, escritorioId, x.id, ativos, contas, hist, detalhes);
     await segurar(admin, escritorioId, x.id, motivo);
     return 'segurado';
   };
@@ -459,7 +470,7 @@ async function tentarExtrato(
   if (faltam.length) {
     // puxado sozinho: na Importação, só as classificações que faltam ficam sem conta
     const hist = { entrada: cab.cabecalho.hist_code_entrada, saida: cab.cabecalho.hist_code_saida };
-    await preencherConhecidas(admin, escritorioId, x.id, ativos, contas, hist);
+    await preencherConhecidas(admin, escritorioId, x.id, ativos, contas, hist, detalhes);
     logger.info({ statementId: x.id, faltam: faltam.length }, 'extrato puxado sozinho para a Importação (falta conta)');
     return 'puxado';
   }
@@ -470,7 +481,13 @@ async function tentarExtrato(
     p_statement: x.id,
     p_contas: ativos
       .filter((l) => contas.has(l.id) || !txt(l.hist_code))
-      .map((l) => ({ id: l.id, conta_contabil: contas.get(l.id) ?? txt(l.conta_contabil), hist_code: histDe(l) })),
+      .map((l) => ({
+        id: l.id,
+        conta_contabil: contas.get(l.id) ?? txt(l.conta_contabil),
+        hist_code: histDe(l),
+        origem: 'historico',
+        detalhe: detalhes.get(l.id) ?? null,
+      })),
   });
   try {
     if (aErr) throw mapPgrstError(aErr, 'gravar as contas nos lançamentos');
@@ -504,13 +521,15 @@ async function tentarPuxado(admin: SupabaseClient, escritorioId: string, x: Extr
     if (cErr) throw mapPgrstError(cErr, 'ler as classificações');
     nomes = new Map((classes ?? []).map((c) => [String(c.id), String(c.nome)]));
   }
-  const { contas, faltam } = contasPelaClassificacao(emBranco, ctx.historico, nomes);
+  const { contas, detalhes, faltam } = contasPelaClassificacao(emBranco, ctx.historico, nomes);
   const histDe = (l: LinhaAuto) => (l.direction === 'entrada' ? txt(x.hist_code_entrada) : txt(x.hist_code_saida));
   if (contas.size) {
     const { error } = await admin.rpc('aplicar_contas_automaticas', {
       p_owner: escritorioId,
       p_statement: x.id,
-      p_contas: emBranco.filter((l) => contas.has(l.id)).map((l) => ({ id: l.id, conta_contabil: contas.get(l.id), hist_code: histDe(l) })),
+      p_contas: emBranco
+        .filter((l) => contas.has(l.id))
+        .map((l) => ({ id: l.id, conta_contabil: contas.get(l.id), hist_code: histDe(l), origem: 'historico', detalhe: detalhes.get(l.id) ?? null })),
     });
     if (error) throw mapPgrstError(error, 'gravar as contas nos lançamentos');
   }

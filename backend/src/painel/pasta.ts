@@ -11,6 +11,12 @@
  *   GET  /pendentes?desde=AAAA-MM   o último arquivo de cada extrato que falta ir
  *   GET  /arquivos/:id              o arquivo (latin-1, como sai na Importação)
  *   POST /arquivos/:id/na-pasta     { nome } — gravado (ou já estava lá, igual)
+ *
+ * No caminho de volta, o mesmo PC traz o plano de contas de cada cliente (lido
+ * do PDF do Domínio na pasta "Planos de Contas"; pedido de 2026-12-12: a conta
+ * pelo padrão das outras empresas — painel/padraoEmpresas.ts):
+ *   GET  /planos   os clientes (CNPJ) e a marca do plano que o Facility já tem
+ *   POST /planos   { cnpj, arquivo, marca, contas[] } — troca o plano do cliente
  */
 import express, { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
@@ -28,6 +34,21 @@ import { nomeNaPasta, type PendentePasta } from './situacao.js';
 const EXPORT_BUCKET = 'exports';
 const MES = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'mês no formato AAAA-MM');
 const uuid = z.string().uuid('arquivo inválido');
+
+/** Uma conta do plano, como o PC lê do PDF do Domínio. */
+const CONTA_DO_PLANO = z.object({
+  cod: z.coerce.string().trim().regex(/^\d{1,9}$/, 'código da conta inválido'),
+  classif: z.string().trim().regex(/^\d{1,6}(\.\d{1,9}){0,8}$/, 'classificação da conta inválida'),
+  nome: z.string().trim().min(1).max(200),
+  sintetica: z.boolean().default(false),
+});
+/** O plano de um cliente (sem as contas de clientes/fornecedores por pessoa: o PC já tira). */
+export const PLANO_DO_CLIENTE = z.object({
+  cnpj: z.string().regex(/^(\d{11}|\d{14})$/, 'CNPJ/CPF só com dígitos'),
+  arquivo: z.string().trim().min(1).max(300),
+  marca: z.string().trim().min(1).max(100),
+  contas: z.array(CONTA_DO_PLANO).min(1, 'plano sem contas').max(20000, 'plano grande demais'),
+});
 
 export const CHAVE_INVALIDA =
   'Chave da pasta inválida ou trocada — gere uma nova no Facility (Painel do mês → Pasta do Domínio) e cole no "Configurar Facility.bat".';
@@ -67,8 +88,13 @@ async function exigirChave(req: Request, _res: Response, next: NextFunction): Pr
 }
 
 export const pastaRouter = Router();
+const jsonPequeno = express.json({ limit: '16kb' });
+// o plano de contas de um cliente: ~560 contas (~55 kB) — o PC tira as de clientes/fornecedores por pessoa
+const jsonPlano = express.json({ limit: '2mb' });
 // o corpo só é lido depois de a chave ser conferida
-pastaRouter.use(limitePasta, exigirChave, express.json({ limit: '16kb' }));
+pastaRouter.use(limitePasta, exigirChave, (req: Request, res: Response, next: NextFunction) =>
+  (req.method === 'POST' && req.path === '/planos' ? jsonPlano : jsonPequeno)(req, res, next),
+);
 
 pastaRouter.get('/pendentes', async (req, res, next) => {
   try {
@@ -142,6 +168,50 @@ pastaRouter.post('/arquivos/:id/na-pasta', async (req, res, next) => {
     if (error) throw mapPgrstError(error, 'marcar o arquivo como gravado na pasta');
     if (!data?.length) throw notFound('Arquivo não encontrado.');
     res.status(204).end();
+  } catch (err) {
+    next(err);
+  }
+});
+
+pastaRouter.get('/planos', async (req, res, next) => {
+  try {
+    const admin = adminDe(req);
+    const owner = escritorioDe(req);
+    const [cli, rec] = await Promise.all([
+      admin.from('clients').select('id, cnpj').eq('owner_id', owner),
+      admin.from('planos_contas_recebidos').select('client_id, marca').eq('owner_id', owner),
+    ]);
+    if (cli.error) throw mapPgrstError(cli.error, 'listar os clientes');
+    if (rec.error) throw mapPgrstError(rec.error, 'listar os planos de contas recebidos');
+    const marcas = new Map(((rec.data ?? []) as Array<{ client_id: string; marca: string }>).map((r) => [r.client_id, r.marca]));
+    res.json({
+      clientes: ((cli.data ?? []) as Array<{ id: string; cnpj: string }>).map((c) => ({ cnpj: c.cnpj, marca: marcas.get(c.id) ?? null })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+pastaRouter.post('/planos', async (req, res, next) => {
+  try {
+    const plano = PLANO_DO_CLIENTE.parse(req.body ?? {});
+    const admin = adminDe(req);
+    const owner = escritorioDe(req);
+    const { data, error } = await admin.from('clients').select('id').eq('owner_id', owner).eq('cnpj', plano.cnpj).maybeSingle();
+    if (error) throw mapPgrstError(error, 'achar o cliente do plano de contas');
+    const cliente = data as { id: string } | null;
+    if (!cliente) throw notFound('Nenhum cliente com esse CNPJ no Facility.');
+    const gravou = await admin.rpc('gravar_plano_contas', {
+      p_owner: owner,
+      p_client: cliente.id,
+      p_cnpj: plano.cnpj,
+      p_arquivo: plano.arquivo,
+      p_marca: plano.marca,
+      p_contas: plano.contas,
+    });
+    if (gravou.error) throw mapPgrstError(gravou.error, 'gravar o plano de contas');
+    logger.info({ cliente: cliente.id, contas: gravou.data }, 'pasta: plano de contas recebido');
+    res.json({ contas: Number(gravou.data ?? 0) });
   } catch (err) {
     next(err);
   }

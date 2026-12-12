@@ -114,9 +114,10 @@ describe('migration 0042 — arquivo do Domínio gerado sozinho', () => {
     const linhas = (
       await db.query<Linha>(`select id, conta_contabil, hist_code, origem_preenchimento from public.transactions where statement_id = $1 order by ordem`, [S_NOV])
     ).rows;
+    // 0043: sem origem no pedido = 'historico' (a conta que a classificação teve no último mês gerado)
     expect(linhas.map((l) => [l.conta_contabil, l.hist_code, l.origem_preenchimento])).toEqual([
-      ['345', '186', 'memoria'],
-      ['10035', '187', 'memoria'], // já tinha histórico: fica o dele
+      ['345', '186', 'historico'],
+      ['10035', '187', 'historico'], // já tinha histórico: fica o dele
     ]);
     const deOutro = await como(db, 'service_role', async () =>
       (await db.query<{ n: number }>(`select public.aplicar_contas_automaticas($1, $2, $3::jsonb) as n`, [OUTRO, S_NOV, contas])).rows[0]!.n,
