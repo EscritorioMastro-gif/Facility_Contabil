@@ -1,8 +1,9 @@
-import type { ExtratoPainel, Situacao } from './api';
+import type { ExtratoPainel, MesEmpresa, MotivoMarcacao, Situacao } from './api';
 
 /** Rótulo curto, cor do selo e do quadradinho de cada situação (sempre com texto: nunca só a cor). */
 export const SITUACOES: Record<Situacao, { rotulo: string; chip: string; ponto: string }> = {
   pendente: { rotulo: 'Pendente de classificação', chip: 'chip-red', ponto: 'bg-red-400' },
+  marcado: { rotulo: 'Sem movimento / outro sistema', chip: 'chip-slate', ponto: 'bg-slate-400' },
   classificando: { rotulo: 'Faltam lançamentos a classificar', chip: 'chip-amber', ponto: 'bg-amber-400' },
   falta_gerar: { rotulo: 'Classificado 100% — falta gerar', chip: 'chip-sky', ponto: 'bg-sky-400' },
   refazer: { rotulo: 'Gerar o arquivo de novo', chip: 'chip-amber', ponto: 'bg-orange-500' },
@@ -10,8 +11,39 @@ export const SITUACOES: Record<Situacao, { rotulo: string; chip: string; ponto: 
   na_pasta: { rotulo: 'Preenchido 100% — na pasta', chip: 'chip-green', ponto: 'bg-green-500' },
 };
 
-/** Ordem dos filtros: do que pede ação ao que está pronto. */
-export const ORDEM_SITUACOES: Situacao[] = ['pendente', 'classificando', 'falta_gerar', 'refazer', 'gerado', 'na_pasta'];
+/** Ordem dos filtros: do que pede ação ao que está pronto (o mês marcado não pede nada). */
+export const ORDEM_SITUACOES: Situacao[] = ['pendente', 'classificando', 'falta_gerar', 'refazer', 'gerado', 'na_pasta', 'marcado'];
+
+/** Caixinha do Painel: por que o mês não tem extrato no Facility. */
+export const MOTIVOS: Record<MotivoMarcacao, { rotulo: string; dica: string }> = {
+  sem_movimento: { rotulo: 'Sem movimento', dica: 'A empresa não teve movimento no banco neste mês' },
+  outro_sistema: { rotulo: 'Feito em outro sistema', dica: 'O mês foi feito fora do Facility (sistema antigo)' },
+};
+
+/**
+ * Como o mês foi feito (filtro do Painel, pedido de 2026-12-15): pelo cliente
+ * no Classificações, pelo escritório na Importação, com algum extrato, ou
+ * marcado como sem movimento / feito em outro sistema.
+ */
+export type ComoFoiFeito = 'todos' | 'classificacao' | 'importacao' | 'com_extrato' | 'sem_movimento' | 'outro_sistema';
+
+export const COMO_FOI_FEITO: Array<{ value: ComoFoiFeito; label: string }> = [
+  { value: 'todos', label: 'Todos' },
+  { value: 'classificacao', label: 'Classificações' },
+  { value: 'importacao', label: 'Importação' },
+  { value: 'com_extrato', label: 'Com extrato' },
+  { value: 'sem_movimento', label: 'Sem movimento' },
+  { value: 'outro_sistema', label: 'Outro sistema' },
+];
+
+export function foiFeito(m: MesEmpresa | undefined, como: ComoFoiFeito): boolean {
+  if (como === 'todos') return true;
+  if (!m) return false;
+  if (como === 'com_extrato') return m.extratos.length > 0;
+  if (como === 'classificacao' || como === 'importacao') return m.extratos.some((x) => x.origem_modulo === como);
+  // marcado só vale sem extrato (com extrato, valem os extratos)
+  return m.situacao === 'marcado' && m.marcacao?.motivo === como;
+}
 
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 const MESES_LONGOS = [

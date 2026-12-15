@@ -34,13 +34,22 @@ export type ExtratoPainel = {
 
 /**
  * pendente      = nenhum extrato no mês ("Pendente de classificação")
+ * marcado       = nenhum extrato e o escritório marcou o mês: sem movimento ou feito em outro sistema (0044)
  * classificando = faltam lançamentos a classificar (ou o extrato ainda está sendo lido)
  * falta_gerar   = classificado 100% / na Importação, falta gerar o arquivo
  * refazer       = mudou depois de gerado (cliente trocou classificação aprovada ou o sistema marcou)
  * gerado        = arquivo gerado, falta um PC levar para a pasta
  * na_pasta      = arquivo gerado e na pasta "Extratos do Facility"
  */
-export type Situacao = 'pendente' | 'classificando' | 'falta_gerar' | 'refazer' | 'gerado' | 'na_pasta';
+export type Situacao = 'pendente' | 'marcado' | 'classificando' | 'falta_gerar' | 'refazer' | 'gerado' | 'na_pasta';
+
+/** Por que o mês não tem extrato no Facility (caixinha do Painel, migration 0044 — pedido de 2026-12-15). */
+export type MotivoMarcacao = 'sem_movimento' | 'outro_sistema';
+export const MOTIVOS_MARCACAO: Record<MotivoMarcacao, string> = {
+  sem_movimento: 'Sem movimento',
+  outro_sistema: 'Feito em outro sistema',
+};
+export type Marcacao = { motivo: MotivoMarcacao; observacao: string | null; marcado_em: string };
 
 /** Do mais atrasado para o pronto: a empresa fica na situação do extrato mais atrasado. */
 const ORDEM: Situacao[] = ['classificando', 'falta_gerar', 'refazer', 'gerado', 'na_pasta'];
@@ -98,17 +107,33 @@ export function etapaDoExtrato(e: ExtratoPainel): Etapa {
   return { situacao: 'na_pasta', texto: e.automatico ? 'Arquivo gerado sozinho e na pasta' : 'Arquivo na pasta', faltam: 0 };
 }
 
-export type MesEmpresa = Etapa & { extratos: Array<ExtratoPainel & { etapa: Etapa }> };
+export type MesEmpresa = Etapa & { extratos: Array<ExtratoPainel & { etapa: Etapa }>; marcacao: Marcacao | null };
 
-export function situacaoDoMes(extratos: ExtratoPainel[]): MesEmpresa {
+/**
+ * A situação do mês: a do extrato mais atrasado. Sem extrato, o mês marcado
+ * (sem movimento / outro sistema) sai de "Pendente de classificação"; com
+ * extrato, a marcação fica só como anotação e valem os extratos.
+ */
+export function situacaoDoMes(extratos: ExtratoPainel[], marcacao: Marcacao | null = null): MesEmpresa {
   if (!extratos.length) {
-    return { situacao: 'pendente', texto: 'Pendente de classificação — nenhum extrato no mês', faltam: 0, extratos: [] };
+    if (marcacao) {
+      const obs = marcacao.observacao?.trim();
+      return {
+        situacao: 'marcado',
+        texto: `${MOTIVOS_MARCACAO[marcacao.motivo]}${obs ? ` — ${obs}` : ''}`,
+        faltam: 0,
+        extratos: [],
+        marcacao,
+      };
+    }
+    return { situacao: 'pendente', texto: 'Pendente de classificação — nenhum extrato no mês', faltam: 0, extratos: [], marcacao: null };
   }
   const lista = extratos.map((e) => ({ ...e, etapa: etapaDoExtrato(e) }));
   const situacao = ORDEM.find((s) => lista.some((x) => x.etapa.situacao === s))!;
   const faltam = lista.reduce((n, x) => n + x.etapa.faltam, 0);
   const texto: Record<Situacao, string> = {
     pendente: '',
+    marcado: '',
     classificando: faltam
       ? `Faltam ${plural(faltam, 'lançamento', 'lançamentos')} a classificar`
       : 'Lendo o extrato',
@@ -117,7 +142,7 @@ export function situacaoDoMes(extratos: ExtratoPainel[]): MesEmpresa {
     gerado: 'Arquivo gerado — falta ir para a pasta',
     na_pasta: 'Preenchido 100% — arquivo na pasta',
   };
-  return { situacao, texto: texto[situacao], faltam, extratos: lista };
+  return { situacao, texto: texto[situacao], faltam, extratos: lista, marcacao };
 }
 
 /** Meses AAAA-MM de `de` até `ate`, inclusive. */

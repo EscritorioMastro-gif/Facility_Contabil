@@ -53,6 +53,11 @@ describe('etapaDoExtrato', () => {
 describe('situacaoDoMes', () => {
   it('sem extrato = pendente de classificação', () => {
     expect(situacaoDoMes([])).toMatchObject({ situacao: 'pendente', texto: expect.stringMatching(/^Pendente de classificação/) });
+    // marcado (sem movimento / outro sistema): sai de pendente; com extrato, valem os extratos
+    const marca = { motivo: 'outro_sistema' as const, observacao: ' Domínio antigo ', marcado_em: '2026-12-15T10:00:00Z' };
+    expect(situacaoDoMes([], marca)).toMatchObject({ situacao: 'marcado', texto: 'Feito em outro sistema — Domínio antigo', marcacao: marca });
+    expect(situacaoDoMes([], { ...marca, motivo: 'sem_movimento', observacao: null }).texto).toBe('Sem movimento');
+    expect(situacaoDoMes([extrato()], marca)).toMatchObject({ situacao: 'na_pasta', marcacao: marca });
   });
 
   it('a empresa fica na situação do extrato mais atrasado e soma o que falta', () => {

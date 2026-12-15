@@ -9,13 +9,18 @@ import { api } from '@/lib/api';
 
 /**
  * pendente      = nenhum extrato no mês (pendente de classificação)
+ * marcado       = nenhum extrato e o mês foi marcado: sem movimento ou feito em outro sistema
  * classificando = faltam lançamentos a classificar
  * falta_gerar   = classificado 100% / na Importação, falta gerar o arquivo
  * refazer       = mudou depois de gerado
  * gerado        = arquivo gerado, falta um PC levar para a pasta
  * na_pasta      = preenchido 100% e o arquivo está na pasta
  */
-export type Situacao = 'pendente' | 'classificando' | 'falta_gerar' | 'refazer' | 'gerado' | 'na_pasta';
+export type Situacao = 'pendente' | 'marcado' | 'classificando' | 'falta_gerar' | 'refazer' | 'gerado' | 'na_pasta';
+
+/** Caixinha do Painel (pedido de 2026-12-15): por que o mês não tem extrato no Facility. */
+export type MotivoMarcacao = 'sem_movimento' | 'outro_sistema';
+export type Marcacao = { motivo: MotivoMarcacao; observacao: string | null; marcado_em: string };
 
 export type Etapa = { situacao: Situacao; texto: string; faltam: number };
 
@@ -43,7 +48,7 @@ export type ExtratoPainel = {
   etapa: Etapa;
 };
 
-export type MesEmpresa = Etapa & { extratos: ExtratoPainel[] };
+export type MesEmpresa = Etapa & { extratos: ExtratoPainel[]; marcacao: Marcacao | null };
 
 export type EmpresaPainel = {
   client_id: string;
@@ -60,6 +65,26 @@ export function usePainel(de: string, ate: string) {
     queryFn: () => api<Painel>(`/api/painel?${new URLSearchParams({ de, ate })}`),
     // o PC pode levar o arquivo pra pasta a qualquer momento
     refetchInterval: 60_000,
+  });
+}
+
+/** Marca o mês da empresa (ou troca o motivo / a observação). */
+export function useMarcarMes() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (m: { client_id: string; mes: string; motivo: MotivoMarcacao; observacao: string }) =>
+      api<{ marcacao: Marcacao }>('/api/painel/marcacao', { method: 'PUT', body: m }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['painel'] }),
+  });
+}
+
+/** Tira a marcação: o mês volta a ser pendente (se não tiver extrato). */
+export function useDesmarcarMes() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (m: { client_id: string; mes: string }) =>
+      api<void>(`/api/painel/marcacao?${new URLSearchParams(m)}`, { method: 'DELETE' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['painel'] }),
   });
 }
 

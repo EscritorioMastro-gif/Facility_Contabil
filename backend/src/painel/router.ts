@@ -12,9 +12,9 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { adminDe } from '../lib/admin.js';
 import { escritorioDe, souAdminDoEscritorio } from '../lib/escritorio.js';
-import { badRequest, forbidden } from '../lib/httpError.js';
+import { badRequest, forbidden, notFound } from '../lib/httpError.js';
 import { mapPgrstError } from '../lib/pgrst.js';
-import { mesesEntre, situacaoDoMes, type ExtratoPainel } from './situacao.js';
+import { mesesEntre, situacaoDoMes, type ExtratoPainel, type Marcacao } from './situacao.js';
 import { agendarGerarProntos } from './gerarSozinho.js';
 
 function db(req: { supabase?: SupabaseClient }): SupabaseClient {
@@ -49,16 +49,32 @@ painelRouter.get('/', async (req, res, next) => {
       /* sem a chave de serviço não há geração sozinha */
     }
 
-    const [empresas, extratos] = await Promise.all([
+    const [empresas, extratos, marcacoes] = await Promise.all([
       supabase
         .from('clients')
         .select('id, razao_social, dominio_code')
         .eq('ativo', true)
         .order('razao_social'),
       supabase.rpc('painel_extratos', { p_de: `${de}-01`, p_ate: `${ate}-01` }),
+      supabase
+        .from('painel_marcacoes')
+        .select('client_id, competencia, motivo, observacao, marcado_em')
+        .gte('competencia', `${de}-01`)
+        .lte('competencia', `${ate}-01`),
     ]);
     if (empresas.error) throw mapPgrstError(empresas.error, 'listar as empresas');
     if (extratos.error) throw mapPgrstError(extratos.error, 'montar o painel');
+    if (marcacoes.error) throw mapPgrstError(marcacoes.error, 'ler os meses marcados');
+
+    // sem movimento / feito em outro sistema (caixinha do Painel, migration 0044)
+    const marcadoNoMes = new Map<string, Marcacao>();
+    for (const m of (marcacoes.data ?? []) as Array<Marcacao & { client_id: string; competencia: string }>) {
+      marcadoNoMes.set(`${m.client_id}|${String(m.competencia).slice(0, 7)}`, {
+        motivo: m.motivo,
+        observacao: m.observacao,
+        marcado_em: m.marcado_em,
+      });
+    }
 
     const porEmpresaMes = new Map<string, ExtratoPainel[]>();
     for (const e of (extratos.data ?? []) as ExtratoPainel[]) {
@@ -75,10 +91,75 @@ painelRouter.get('/', async (req, res, next) => {
           client_id: c.id,
           razao_social: c.razao_social,
           dominio_code: c.dominio_code,
-          meses: Object.fromEntries(meses.map((m) => [m, situacaoDoMes(porEmpresaMes.get(`${c.id}|${m}`) ?? [])])),
+          meses: Object.fromEntries(
+            meses.map((m) => [
+              m,
+              situacaoDoMes(porEmpresaMes.get(`${c.id}|${m}`) ?? [], marcadoNoMes.get(`${c.id}|${m}`) ?? null),
+            ]),
+          ),
         }),
       ),
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// --------------------------------------------------------------------------- #
+// Marcar o mês: sem movimento / feito em outro sistema (pedido de 2026-12-15)
+//   PUT    /marcacao  { client_id, mes, motivo, observacao }
+//   DELETE /marcacao?client_id=&mes=
+// --------------------------------------------------------------------------- #
+const MARCACAO = z.object({
+  client_id: z.string().uuid('empresa inválida'),
+  mes: MES,
+  motivo: z.enum(['sem_movimento', 'outro_sistema'], { message: 'escolha: sem movimento ou feito em outro sistema' }),
+  observacao: z
+    .string()
+    .trim()
+    .max(500, 'observação com no máximo 500 letras')
+    .optional()
+    .transform((s) => s || null),
+});
+
+painelRouter.put('/marcacao', async (req, res, next) => {
+  try {
+    const m = MARCACAO.parse(req.body ?? {});
+    const { data, error } = await db(req)
+      .from('painel_marcacoes')
+      .upsert(
+        {
+          owner_id: escritorioDe(req),
+          client_id: m.client_id,
+          competencia: `${m.mes}-01`,
+          motivo: m.motivo,
+          observacao: m.observacao,
+          marcado_por: req.auth?.userId ?? null,
+          marcado_em: new Date().toISOString(),
+        },
+        { onConflict: 'client_id,competencia' },
+      )
+      .select('motivo, observacao, marcado_em')
+      .single();
+    if (error) throw mapPgrstError(error, 'marcar o mês');
+    res.json({ marcacao: data });
+  } catch (err) {
+    next(err);
+  }
+});
+
+painelRouter.delete('/marcacao', async (req, res, next) => {
+  try {
+    const { client_id, mes } = z.object({ client_id: z.string().uuid('empresa inválida'), mes: MES }).parse(req.query);
+    const { data, error } = await db(req)
+      .from('painel_marcacoes')
+      .delete()
+      .eq('client_id', client_id)
+      .eq('competencia', `${mes}-01`)
+      .select('client_id');
+    if (error) throw mapPgrstError(error, 'desmarcar o mês');
+    if (!data?.length) throw notFound('Esse mês não estava marcado.');
+    res.status(204).end();
   } catch (err) {
     next(err);
   }

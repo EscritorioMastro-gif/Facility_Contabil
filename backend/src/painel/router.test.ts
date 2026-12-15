@@ -40,11 +40,27 @@ const extrato = (p: Record<string, unknown>) => ({
   ...p,
 });
 
-function montar(opts: { admin?: boolean } = {}) {
+function montar(opts: { admin?: boolean; marcacoes?: Array<Record<string, unknown>> } = {}) {
   const chaves: Array<Record<string, unknown>> = [];
   const marcados: Array<Record<string, unknown>> = [];
+  const marcacoes: Array<Record<string, unknown>> = [...(opts.marcacoes ?? [])];
   const banco = makeFakeSupabase(
     (op) => {
+      if (op.table === 'painel_marcacoes') {
+        if (op.verb === 'upsert') {
+          const p = op.payload as Record<string, unknown>;
+          const i = marcacoes.findIndex((m) => m.client_id === p.client_id && m.competencia === p.competencia);
+          if (i >= 0) marcacoes.splice(i, 1);
+          marcacoes.push({ ...p });
+          return { data: { motivo: p.motivo, observacao: p.observacao, marcado_em: p.marcado_em }, error: null };
+        }
+        if (op.verb === 'delete') {
+          const apagar = marcacoes.filter((m) => m.client_id === filtro(op, 'client_id') && m.competencia === filtro(op, 'competencia'));
+          for (const m of apagar) marcacoes.splice(marcacoes.indexOf(m), 1);
+          return { data: apagar.map((m) => ({ client_id: m.client_id })), error: null };
+        }
+        return { data: marcacoes, error: null };
+      }
       if (op.table === 'clients') {
         const todos = [
           { id: A, razao_social: 'ALFA MODAS LTDA', dominio_code: '105', cnpj: '11222333000144' },
@@ -138,7 +154,7 @@ function montar(opts: { admin?: boolean } = {}) {
     next();
   }, pastaRouter);
   app.use(errorHandler);
-  return { app, banco, chaves, marcados };
+  return { app, banco, chaves, marcados, marcacoes };
 }
 
 beforeEach(() => limitePasta.limpar());
@@ -158,11 +174,74 @@ describe('GET /painel', () => {
     expect(beta.meses['2026-11']).toMatchObject({ situacao: 'pendente' });
   });
 
+  it('mês marcado sem extrato sai de pendente: sem movimento / outro sistema, com a observação', async () => {
+    const { app } = montar({
+      marcacoes: [
+        { client_id: B, competencia: '2026-11-01', motivo: 'sem_movimento', observacao: 'empresa parada', marcado_em: '2026-12-15T10:00:00Z' },
+        // com extrato no mês, a marcação fica só como anotação
+        { client_id: A, competencia: '2026-11-01', motivo: 'outro_sistema', observacao: null, marcado_em: '2026-12-15T10:00:00Z' },
+      ],
+    });
+    const res = await request(app).get('/painel?de=2026-10&ate=2026-11');
+    const [alfa, beta] = res.body.empresas;
+    expect(beta.meses['2026-11']).toMatchObject({
+      situacao: 'marcado',
+      texto: 'Sem movimento — empresa parada',
+      marcacao: { motivo: 'sem_movimento', observacao: 'empresa parada' },
+    });
+    expect(alfa.meses['2026-11']).toMatchObject({ situacao: 'classificando', marcacao: { motivo: 'outro_sistema' } });
+    expect(alfa.meses['2026-10']).toMatchObject({ situacao: 'pendente', marcacao: null });
+  });
+
   it('recusa mês inválido, invertido ou período grande demais', async () => {
     const { app } = montar();
     expect((await request(app).get('/painel?de=2026-13&ate=2026-11')).status).toBe(400);
     expect((await request(app).get('/painel?de=2026-11&ate=2026-10')).status).toBe(400);
     expect((await request(app).get('/painel?de=2025-01&ate=2026-11')).status).toBe(400);
+  });
+});
+
+describe('marcar o mês (sem movimento / outro sistema)', () => {
+  it('marca com o escritório, quem marcou e o dia 1 do mês; observação vazia vira nada', async () => {
+    const { app, marcacoes } = montar();
+    const res = await request(app)
+      .put('/painel/marcacao')
+      .send({ client_id: B, mes: '2026-11', motivo: 'outro_sistema', observacao: '   ' });
+    expect(res.status).toBe(200);
+    expect(marcacoes).toEqual([
+      {
+        owner_id: ESC,
+        client_id: B,
+        competencia: '2026-11-01',
+        motivo: 'outro_sistema',
+        observacao: null,
+        marcado_por: EU,
+        marcado_em: expect.any(String),
+      },
+    ]);
+    // marcar de novo troca o motivo e a observação
+    await request(app).put('/painel/marcacao').send({ client_id: B, mes: '2026-11', motivo: 'sem_movimento', observacao: 'sem conta no banco' });
+    expect(marcacoes).toHaveLength(1);
+    expect(marcacoes[0]).toMatchObject({ motivo: 'sem_movimento', observacao: 'sem conta no banco' });
+  });
+
+  it('recusa motivo, mês ou empresa inválidos e observação comprida', async () => {
+    const { app, marcacoes } = montar();
+    const base = { client_id: B, mes: '2026-11', motivo: 'sem_movimento' };
+    expect((await request(app).put('/painel/marcacao').send({ ...base, motivo: 'ferias' })).status).toBe(400);
+    expect((await request(app).put('/painel/marcacao').send({ ...base, mes: '2026-13' })).status).toBe(400);
+    expect((await request(app).put('/painel/marcacao').send({ ...base, client_id: 'x' })).status).toBe(400);
+    expect((await request(app).put('/painel/marcacao').send({ ...base, observacao: 'a'.repeat(501) })).status).toBe(400);
+    expect(marcacoes).toHaveLength(0);
+  });
+
+  it('desmarca; mês que não estava marcado → 404', async () => {
+    const { app, marcacoes } = montar({
+      marcacoes: [{ client_id: B, competencia: '2026-11-01', motivo: 'sem_movimento', observacao: null, marcado_em: 'x' }],
+    });
+    expect((await request(app).delete(`/painel/marcacao?client_id=${B}&mes=2026-11`)).status).toBe(204);
+    expect(marcacoes).toHaveLength(0);
+    expect((await request(app).delete(`/painel/marcacao?client_id=${B}&mes=2026-11`)).status).toBe(404);
   });
 });
 
