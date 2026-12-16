@@ -12,6 +12,18 @@ import type {
 } from '@/lib/types';
 
 export type StatementDetail = { statement: Statement; transactions: Transaction[] };
+
+/** A memória levada aos meses abertos da empresa (ao salvar as contas / ao puxar do Classificações). */
+export type MemoriaReaplicada = { extratos: number; lancamentos: number };
+
+/** "68 lançamentos de 1 outro mês aberto receberam a conta pela memória" — vazio se nada. */
+export function textoMemoriaReaplicada(m: MemoriaReaplicada | undefined, outrosMeses: boolean): string {
+  if (!m?.lancamentos) return '';
+  const lanc = `${m.lancamentos} ${m.lancamentos === 1 ? 'lançamento' : 'lançamentos'}`;
+  if (!outrosMeses) return `${lanc} já ${m.lancamentos === 1 ? 'veio' : 'vieram'} com a conta pela memória da empresa.`;
+  const meses = m.extratos === 1 ? '1 outro mês aberto' : `${m.extratos} outros meses abertos`;
+  return `A memória também pôs a conta em ${lanc} de ${meses} desta empresa na Importação.`;
+}
 export type ImportResult = StatementDetail & { warnings: string[] };
 
 /** Cabeçalho de uma importação nova — o mesmo pro extrato e pra planilha Excel. */
@@ -193,7 +205,7 @@ export function useSaveTransactions(statementId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (updates: TransactionUpdate[]) =>
-      api<StatementDetail>(`/api/statements/${statementId}/transactions`, {
+      api<StatementDetail & { memoria?: MemoriaReaplicada }>(`/api/statements/${statementId}/transactions`, {
         method: 'PATCH',
         body: { updates },
       }),
@@ -242,7 +254,7 @@ export function useUpdateStatementHeader(statementId: string) {
       complemento_modo?: ComplementoModo;
       status?: Extract<StatementStatus, 'classificacao' | 'revisao' | 'gerado'>;
     }) =>
-      api<{ statement: Statement }>(`/api/statements/${statementId}`, {
+      api<{ statement: Statement; memoria?: MemoriaReaplicada }>(`/api/statements/${statementId}`, {
         method: 'PATCH',
         body: fields,
       }),

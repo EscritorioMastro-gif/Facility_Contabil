@@ -4,7 +4,8 @@ import { ApiError } from '@/lib/api';
 import { formatDate } from '@/lib/format';
 import type { ComplementoModo } from '@/lib/types';
 import { useClients } from '@/features/clients/api';
-import { useStatement, useStatements, useUpdateStatementHeader } from '@/features/statements/api';
+import { textoMemoriaReaplicada, useStatement, useStatements, useUpdateStatementHeader } from '@/features/statements/api';
+import { useToast } from '@/lib/toast';
 import { IconSetaDireita, Spinner } from '@/components/icons';
 import { Carregando, Secao } from '@/components/ui';
 
@@ -53,6 +54,7 @@ export function PuxarClassificacaoForm({ initialStatementId }: { initialStatemen
   }, [selected]);
 
   const header = useUpdateStatementHeader(selectedId);
+  const toast = useToast();
   const canSubmit = !!selectedId && contaBanco.trim() && !header.isPending;
 
   function submit(e: React.FormEvent) {
@@ -67,7 +69,13 @@ export function PuxarClassificacaoForm({ initialStatementId }: { initialStatemen
         complemento_modo: modo,
         status: 'revisao',
       },
-      { onSuccess: () => navigate(`/revisao/${selectedId}`) },
+      {
+        onSuccess: (r) => {
+          const veio = textoMemoriaReaplicada(r.memoria, false);
+          if (veio) toast({ texto: 'Extrato puxado para a Importação', detalhe: veio });
+          navigate(`/revisao/${selectedId}`);
+        },
+      },
     );
   }
 

@@ -19,6 +19,7 @@ import {
 } from './schema.js';
 import { callParser, callParserExcel, lerPlanilha, type ParseResult } from './parserClient.js';
 import { classify, memoryKey, type Rule } from '../rules/match.js';
+import { lerMemorias, reaplicarMemoria, type MemoriaReaplicada } from '../rules/reaplicar.js';
 import { gerarArquivoDominio } from './gerarArquivo.js';
 import { sugerirClassificacoes } from '../classificacoes/memoria.js';
 import { classificarPeloSistema } from '../classificacoes/sistema.js';
@@ -222,20 +223,7 @@ export async function gravarLancamentos(
   // memória só ajuda a pré-preencher: se a leitura falhar, grava sem ela
   let rules: Rule[] = [];
   try {
-    rules = await lerTodas<Rule>(
-      (de, ate) =>
-        supabase
-          .from('mapping_rules')
-          .select(
-            'id, direction, match_type, pattern, conta_contabil, hist_code, hist_complemento_template, prioridade, hits, last_used_at',
-          )
-          .eq('client_id', p.clientId)
-          .eq('ativo', true)
-          .order('id')
-          .range(de, ate),
-      'ler as memórias do cliente',
-      { passouDoLimite: 'avisar' },
-    );
+    rules = await lerMemorias(supabase, p.clientId);
   } catch (err) {
     logger.warn({ err }, 'falha ao ler memórias (segue sem pré-preencher)');
   }
@@ -912,6 +900,17 @@ statementsRouter.patch('/:id/transactions', async (req, res, next) => {
       }
     }
 
+    // o que aprendeu vai também para os outros meses da empresa abertos na Importação
+    // (o mês que entrou antes de este ter as contas) — pedido de 2026-12-16
+    let memoria: MemoriaReaplicada = { extratos: 0, lancamentos: 0 };
+    if (cur?.client_id) {
+      try {
+        memoria = await reaplicarMemoria(supabase, { clientId: cur.client_id, exceto: statementId });
+      } catch (err) {
+        logger.warn({ err }, 'falha ao levar a memória aos outros meses abertos (segue mesmo assim)');
+      }
+    }
+
     const ativos = txns.filter((t) => !t.ignorado);
     const ent = ativos.filter((t) => t.direction === 'entrada');
     const sai = ativos.filter((t) => t.direction === 'saida');
@@ -936,7 +935,7 @@ statementsRouter.patch('/:id/transactions', async (req, res, next) => {
       .maybeSingle();
     if (sErr) throw mapPgrstError(sErr, 'atualizar totais');
 
-    res.json({ statement: stmt, transactions: txns, updated: affected });
+    res.json({ statement: stmt, transactions: txns, updated: affected, memoria });
   } catch (err) {
     next(err);
   }
@@ -1026,7 +1025,18 @@ statementsRouter.patch('/:id', async (req, res, next) => {
       .maybeSingle();
     if (error) throw mapPgrstError(error, 'atualizar importação');
     if (!data) throw notFound('Importação não encontrada');
-    res.json({ statement: data });
+
+    // puxado do Classificações para a Importação: a memória que nasceu depois
+    // de o extrato entrar vem agora (pedido de 2026-12-16)
+    let memoria: MemoriaReaplicada = { extratos: 0, lancamentos: 0 };
+    if (dto.status === 'revisao' && data.client_id) {
+      try {
+        memoria = await reaplicarMemoria(supabase, { clientId: data.client_id, extratos: [data.id] });
+      } catch (err) {
+        logger.warn({ err }, 'falha ao pôr a memória no extrato puxado (segue mesmo assim)');
+      }
+    }
+    res.json({ statement: data, memoria });
   } catch (err) {
     next(err);
   }

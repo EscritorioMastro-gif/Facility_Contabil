@@ -1162,6 +1162,87 @@ describe('PATCH /statements/:id/transactions', () => {
   });
 });
 
+describe('memória nos meses abertos (pedido de 2026-12-16: o mês 11 não levava as contas do mês 10)', () => {
+  const REGRA = {
+    id: 'r1', direction: 'saida', match_type: 'exact', pattern: 'PIX FORNECEDOR FICTICIO', conta_contabil: '362',
+    hist_code: '5', hist_complemento_template: null, prioridade: 50, hits: 1,
+  };
+  const linha = (id: string, descricao: string) => ({
+    id, ordem: 0, direction: 'saida', valor: '10.00', ignorado: false, descricao_raw: descricao, conta_contabil: null,
+    hist_code: '138', hist_complemento: '', classificacao_id: null, origem_preenchimento: 'vazio', transferencia_par_id: null,
+  });
+  const U1 = '11111111-1111-1111-1111-111111111111';
+
+  function app(o: { extratoSalvo?: Record<string, unknown>; abertos: string[]; linhas: Record<string, unknown[]> }) {
+    const { client, ops } = makeFakeSupabase(
+      (op) => {
+        if (op.table === 'mapping_rules') return { data: [REGRA], error: null };
+        if (op.table === 'transactions' && op.verb === 'update') {
+          const ids = op.filters.find(([c]) => c === 'id')?.[1] as string[];
+          return { data: ids.map((id) => ({ id })), error: null };
+        }
+        if (op.table === 'transactions') {
+          const sid = op.filters.find(([c]) => c === 'statement_id')?.[1] as string;
+          return { data: o.linhas[sid] ?? [], error: null };
+        }
+        if (op.table === 'statements' && op.verb === 'update')
+          return { data: { id: 's9', client_id: 'c1', status: 'revisao', ...(op.payload as object) }, error: null };
+        if (op.table === 'statements' && op.single) return { data: o.extratoSalvo ?? null, error: null };
+        if (op.table === 'statements') {
+          const so = op.filters.find(([c]) => c === 'id')?.[1] as string[] | undefined;
+          return { data: o.abertos.filter((id) => !so || so.includes(id)).map((id) => ({ id, auto_motivo: null })), error: null };
+        }
+        return { data: null, error: null };
+      },
+      () => ({ error: null }),
+      () => ({ data: 1, error: null }),
+    );
+    const a = express();
+    a.use(express.json());
+    a.use((req, _res, next) => {
+      req.auth = { userId: 'u1', email: 'a@b.com', token: 't' };
+      req.escritorioId = 'esc-1';
+      req.supabase = client;
+      next();
+    });
+    a.use('/statements', statementsRouter);
+    a.use(errorHandler);
+    const gravouNoExtrato = (sid: string) =>
+      ops.filter((x) => x.table === 'transactions' && x.verb === 'update' && x.filters.some(([c, v]) => c === 'statement_id' && v === sid));
+    return { app: a, ops, gravouNoExtrato };
+  }
+
+  it('salvar as contas do mês 10 leva a memória ao mês 11 que já estava na Importação', async () => {
+    const { app: a, gravouNoExtrato } = app({
+      extratoSalvo: { client_id: 'c1', saldo_inicial: 0, status: 'revisao', origem_modulo: 'importacao' },
+      abertos: ['s1', 's2'],
+      linhas: { s1: [{ ...linha(U1, 'PIX FORNECEDOR FICTICIO'), conta_contabil: '362' }], s2: [linha('m11-a', 'PIX FORNECEDOR FICTICIO'), linha('m11-b', 'OUTRA')] },
+    });
+    const res = await request(a).patch('/statements/s1/transactions').send({ updates: [{ id: U1, conta_contabil: '362' }] });
+    expect(res.status).toBe(200);
+    expect(res.body.memoria).toEqual({ extratos: 1, lancamentos: 1 });
+    expect(gravouNoExtrato('s1')).toHaveLength(0); // o mês salvo não é mexido
+    expect(gravouNoExtrato('s2')).toHaveLength(1);
+    expect(gravouNoExtrato('s2')[0]!.filters).toEqual(expect.arrayContaining([['id', ['m11-a']], ['origem_preenchimento', 'vazio']]));
+  });
+
+  it('puxar do Classificações para a Importação põe a memória no extrato puxado', async () => {
+    const { app: a, gravouNoExtrato } = app({ abertos: ['s9'], linhas: { s9: [linha('a', 'PIX FORNECEDOR FICTICIO')] } });
+    const res = await request(a).patch('/statements/s9').send({ status: 'revisao', banco_conta_contabil: '10026' });
+    expect(res.status).toBe(200);
+    expect(res.body.memoria).toEqual({ extratos: 1, lancamentos: 1 });
+    expect(gravouNoExtrato('s9')).toHaveLength(1);
+  });
+
+  it('mexer só no cabeçalho (sem puxar) não reaplica a memória', async () => {
+    const { app: a, ops } = app({ abertos: ['s9'], linhas: { s9: [linha('a', 'PIX FORNECEDOR FICTICIO')] } });
+    const res = await request(a).patch('/statements/s9').send({ lote_numero: 2 });
+    expect(res.status).toBe(200);
+    expect(res.body.memoria).toEqual({ extratos: 0, lancamentos: 0 });
+    expect(ops.some((x) => x.table === 'mapping_rules')).toBe(false);
+  });
+});
+
 describe('PATCH /statements/:id/classificacao', () => {
   const U1 = '11111111-1111-1111-1111-111111111111';
   const CL1 = '33333333-3333-3333-3333-333333333333';

@@ -15,6 +15,7 @@ import { criterioEmTexto, normalizarBusca, useBuscaHistorico } from '@/lib/busca
 import { formatDate } from '@/lib/format';
 import type { Transaction } from '@/lib/types';
 import {
+  textoMemoriaReaplicada,
   useGenerateDominio,
   useSaveTransactions,
   useStatement,
@@ -498,8 +499,14 @@ export function RevisaoPage() {
     if (div) return setDividida(div);
     const n = changes.length;
     save.mutate(changes, {
-      onSuccess: () =>
-        toast({ texto: 'Alterações salvas', detalhe: `${n} lançamento(s) atualizado(s) — a memória do cliente já aprendeu.` }),
+      onSuccess: (r) => {
+        const outros = textoMemoriaReaplicada(r.memoria, true);
+        toast({
+          texto: 'Alterações salvas',
+          detalhe: `${n} lançamento(s) atualizado(s) — a memória do cliente já aprendeu.${outros ? ` ${outros}` : ''}`,
+          ...(outros ? { duracao: 9000 } : {}),
+        });
+      },
     });
   }
 
