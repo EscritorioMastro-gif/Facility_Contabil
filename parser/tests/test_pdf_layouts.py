@@ -2,7 +2,38 @@
 
 from __future__ import annotations
 
-from app.parsers.pdf import _bb_unstick, _parse_bb_consultas_pdf
+from app.parsers.pdf import _bb_unstick, _parse_bb_consultas_pdf, _parse_signed_pdf
+
+
+def test_c6_cabecalho_e_resumo_do_mes_nao_sao_lancamentos():
+    # C6 "Extrato da conta" (2026-12-17): o período da exportação com o cheque
+    # especial contratado e o saldo do dia, e o resumo do mês com o total de
+    # entradas e saídas, viravam duas entradas no dia 1º. Dados fictícios.
+    text = "\n".join(
+        [
+            "Extrato da conta",
+            "EMPRESA FICTICIA LTDA • CNPJ: 11.222.333/0001-44",
+            "Agência: 1 • Conta: 123456789",
+            "Período da Exportação Cheque Especial contratado Saldo no dia da exportação",
+            "01/10/2026 a 31/10/2026 R$ 5.000,00 R$ 3.915,81",
+            "Outubro 2026 ( 01/10/2026 - 31/10/2026 ) Entradas: R$ 800,00 • Saídas: R$ 98,86",
+            "Data Data",
+            "Tipo Descrição Valor",
+            "da transação de processamento",
+            "01/10 01/10 Saída PIX Pix enviado para FORNECEDOR FICTICIO LTDA -R$ 98,86",
+            "01/10 01/10 Entrada PIX Pix recebido de CLIENTE FICTICIO LTDA R$ 700,00",
+            "Saldo contábil do dia 01/10/26 R$ 2.268,04",
+            "02/10 02/10 Entrada PIX Pix recebido de OUTRO CLIENTE LTDA R$ 100,00",
+        ]
+    )
+    r = _parse_signed_pdf(text)
+    assert [(t.date, t.direction, t.amount_cents) for t in r.transactions] == [
+        ("2026-10-01", "saida", 9886),
+        ("2026-10-01", "entrada", 70000),
+        ("2026-10-02", "entrada", 10000),
+    ]
+    # o total de entradas lido bate com o resumo impresso
+    assert sum(t.amount_cents for t in r.transactions if t.direction == "entrada") == 80000
 
 
 def test_bb_unstick_separa_lote_colado_no_valor():

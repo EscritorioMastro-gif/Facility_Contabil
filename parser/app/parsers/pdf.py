@@ -57,7 +57,15 @@ _HEADER_LINE = re.compile(
     r"^\s*per[íi]odos?\s*[:e]|conta\s+total\s+dispon|internet\s+banking|"
     r"^\s*saldo\s+total\s+limite|total\s+dispon[íi]vel\s*\(|investimento\s+sem\s+baixa|"
     r"^\s*\d{4,6}\s*\|\s*[\d-]+\s+[\d.]+,\d{2}|^\s*extrato\s+de\s*:\s*ag|"
-    r"valor\s+saldo\s+por\s+transa",
+    r"valor\s+saldo\s+por\s+transa|"
+    # C6 (2026-12-17): o cabeçalho "01/10/2026 a 31/10/2026  R$ 5.000,00  R$ 3.915,81"
+    # (período da exportação, cheque especial contratado, saldo do dia) e o resumo
+    # "Outubro 2026 ( 01/10/2026 - 31/10/2026 ) Entradas: R$ … • Saídas: R$ …"
+    # viravam lançamentos de entrada no dia 1º. Só a linha que COMEÇA com o período
+    # e o total "Entradas: R$" / "Saídas: R$" — um período entre parênteses no meio
+    # da linha pode ser tarifa de verdade ("Cesta de serviços (01/10 - 31/10)").
+    r"^\s*\d{2}/\d{2}/\d{4}\s+(?:a|at[ée])\s+\d{2}/\d{2}/\d{4}\b|"
+    r"\b(?:entradas|sa[íi]das)\s*:\s*-?\s*R\$",
     re.IGNORECASE,
 )
 
