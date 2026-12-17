@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { etapaDoExtrato, mesesEntre, nomeNaPasta, situacaoDoMes, type ExtratoPainel, type PendentePasta } from './situacao.js';
+import {
+  etapaDoExtrato,
+  extensaoDoOriginal,
+  mesesEntre,
+  nomeDoExtratoNaPasta,
+  nomeNaPasta,
+  situacaoDoMes,
+  type ExtratoPainel,
+  type ExtratoPendente,
+  type PendentePasta,
+} from './situacao.js';
 
 const extrato = (p: Partial<ExtratoPainel> = {}): ExtratoPainel => ({
   statement_id: 's1',
@@ -119,5 +129,66 @@ describe('nomeNaPasta', () => {
     expect(nomeNaPasta(p({ razao_social: 'R. QUINTINO ME' }))).toBe('(105) Dominio 11-2026 R.txt');
     expect(nomeNaPasta(p({ razao_social: 'A/B:C* COMERCIO' }))).toBe('(105) Dominio 11-2026 ABC.txt');
     expect(nomeNaPasta(p({ razao_social: '' }))).toBe('(105) Dominio 11-2026.txt');
+    // ".." o PC recusa: vira um ponto só
+    expect(nomeNaPasta(p({ razao_social: 'J..R COMERCIO' }))).toBe('(105) Dominio 11-2026 J.R.txt');
+  });
+});
+
+describe('nomeDoExtratoNaPasta (o original ao lado do arquivo do Domínio)', () => {
+  const e = (x: Partial<ExtratoPendente> = {}): ExtratoPendente => ({
+    statement_id: 's1',
+    client_id: 'c1',
+    razao_social: 'GG CONFECÇÕES LTDA',
+    dominio_code: '105',
+    competencia: '2026-11',
+    banco_conta_contabil: '10002',
+    period_start: '2026-11-01',
+    period_end: '2026-11-30',
+    arquivo_nome: 'Extrato Itau Novembro.PDF',
+    formato: 'pdf',
+    extratos_no_mes: 1,
+    mesma_conta_no_mes: 1,
+    ...x,
+  });
+
+  it('mesmo nome do arquivo do Domínio, com "Extrato" e a extensão do original', () => {
+    expect(nomeDoExtratoNaPasta(e())).toBe('(105) Extrato 11-2026 GG.pdf');
+    expect(nomeDoExtratoNaPasta(e({ arquivo_nome: 'itau.ofx', formato: 'ofx' }))).toBe('(105) Extrato 11-2026 GG.ofx');
+    expect(nomeDoExtratoNaPasta(e({ extratos_no_mes: 2, mesma_conta_no_mes: 2, period_end: '2026-11-15' }))).toBe(
+      '(105) Extrato 11-2026 GG - conta 10002 - 01 a 15.pdf',
+    );
+  });
+
+  it('nunca .txt (na pasta, .txt é arquivo do Domínio): extrato em .txt vai como .csv', () => {
+    expect(nomeDoExtratoNaPasta(e({ arquivo_nome: 'extrato.txt', formato: 'csv' }))).toBe('(105) Extrato 11-2026 GG.csv');
+    expect(extensaoDoOriginal('controle.xlsm', 'xlsx')).toBe('xlsm');
+    expect(extensaoDoOriginal('sem extensao', 'pdf')).toBe('pdf');
+    expect(extensaoDoOriginal('arquivo.exe', 'xls')).toBe('xls');
+    expect(extensaoDoOriginal('arquivo.exe', 'txt')).toBe('csv');
+    expect(extensaoDoOriginal('arquivo.exe', null)).toBeNull();
+    expect(nomeDoExtratoNaPasta(e({ arquivo_nome: 'x.bin', formato: 'bin' }))).toBeNull();
+  });
+
+  it('arquivo do Domínio já na pasta: o original vai com o nome dele, mesmo que a contagem do mês tenha mudado', () => {
+    // foi para a pasta quando era o único extrato do mês; depois chegou outro
+    const depois = { extratos_no_mes: 2 };
+    expect(nomeDoExtratoNaPasta(e({ ...depois, dominio_na_pasta_nome: '11-2026\\(105) Dominio 11-2026 GG.txt' }))).toBe(
+      '(105) Extrato 11-2026 GG.pdf',
+    );
+    expect(nomeDoExtratoNaPasta(e({ dominio_na_pasta_nome: '(105) Dominio 11-2026 GG - conta 10002 (1).txt' }))).toBe(
+      '(105) Extrato 11-2026 GG - conta 10002 (1).pdf',
+    );
+    // feito à mão, fora do padrão, de outro mês ou de outro código: o nome calculado
+    for (const naPasta of [
+      '11-2026\\(105) Dominio 11.2026 GG.txt',
+      '11-2026\\(105) Dominio 10-2026 GG.txt',
+      '11-2026\\(105) Dominio 11-2026 GG..txt',
+      '11-2026\\(20) Dominio 11-2026 GG.txt',
+      'Dominio GG novembro.txt',
+    ]) {
+      expect(nomeDoExtratoNaPasta(e({ ...depois, dominio_na_pasta_nome: naPasta }))).toBe(
+        '(105) Extrato 11-2026 GG - conta 10002.pdf',
+      );
+    }
   });
 });

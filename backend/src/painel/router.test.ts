@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import express from 'express';
 import request from 'supertest';
@@ -13,6 +14,9 @@ const A = 'c0000000-0000-0000-0000-00000000000a';
 const B = 'c0000000-0000-0000-0000-00000000000b';
 const E1 = 'e0000000-0000-0000-0000-000000000001';
 const E_OUTRO = 'e0000000-0000-0000-0000-000000000009';
+const S1 = 'd0000000-0000-0000-0000-000000000001';
+const S_OUTRO = 'd0000000-0000-0000-0000-000000000009';
+const PDF = Buffer.from('%PDF-1.4 extrato do itau', 'latin1');
 const CHAVE = 'fpc_chave-de-teste-com-tamanho-suficiente-123';
 
 const filtro = (op: FakeOp, col: string) => op.filters.find(([c]) => c === col)?.[1];
@@ -40,9 +44,12 @@ const extrato = (p: Record<string, unknown>) => ({
   ...p,
 });
 
-function montar(opts: { admin?: boolean; marcacoes?: Array<Record<string, unknown>> } = {}) {
+function montar(
+  opts: { admin?: boolean; marcacoes?: Array<Record<string, unknown>>; semExtratos?: boolean; muitosExtratos?: boolean } = {},
+) {
   const chaves: Array<Record<string, unknown>> = [];
   const marcados: Array<Record<string, unknown>> = [];
+  const originais: Array<Record<string, unknown>> = [];
   const marcacoes: Array<Record<string, unknown>> = [...(opts.marcacoes ?? [])];
   const banco = makeFakeSupabase(
     (op) => {
@@ -86,6 +93,15 @@ function montar(opts: { admin?: boolean; marcacoes?: Array<Record<string, unknow
         }
         return { data: chaves[0] ? { criada_em: chaves[0].criada_em, ultimo_uso_em: null, ultimo_pc: null } : null, error: null };
       }
+      if (op.table === 'statements') {
+        const dele = filtro(op, 'id') === S1 && filtro(op, 'owner_id') === ESC;
+        if (op.verb === 'update') {
+          if (dele) originais.push({ ...(op.payload as object) });
+          return { data: dele ? [{ id: S1 }] : [], error: null };
+        }
+        const gerado = filtro(op, 'status') === undefined || filtro(op, 'status') === 'gerado';
+        return { data: dele && gerado ? { id: S1, storage_path: 'esc/s1/Extrato_Itau.pdf' } : null, error: null };
+      }
       if (op.table === 'export_files') {
         const dele = filtro(op, 'id') === E1 && filtro(op, 'owner_id') === ESC;
         if (op.verb === 'update') {
@@ -96,10 +112,15 @@ function montar(opts: { admin?: boolean; marcacoes?: Array<Record<string, unknow
       }
       return { data: null, error: null };
     },
-    (op) =>
-      op.action === 'download' && op.path === 'esc/s1/a.txt'
-        ? { data: new Blob([Buffer.from('01000010511222333000144\r\n', 'latin1')]), error: null }
-        : { data: null, error: { message: 'not found' } },
+    (op) => {
+      if (op.action === 'download' && op.bucket === 'exports' && op.path === 'esc/s1/a.txt') {
+        return { data: new Blob([Buffer.from('01000010511222333000144\r\n', 'latin1')]), error: null };
+      }
+      if (op.action === 'download' && op.bucket === 'statements' && op.path === 'esc/s1/Extrato_Itau.pdf') {
+        return { data: new Blob([PDF]), error: null };
+      }
+      return { data: null, error: { message: 'not found' } };
+    },
     (op) => {
       if (op.fn === 'sou_admin_do_escritorio') return { data: opts.admin ?? true, error: null };
       if (op.fn === 'painel_extratos') {
@@ -108,6 +129,59 @@ function montar(opts: { admin?: boolean; marcacoes?: Array<Record<string, unknow
             extrato({}),
             extrato({ statement_id: 's2', status: 'classificacao', sem_classificacao: 3, gerado_em: null, arquivo: null }),
             extrato({ statement_id: 's3', client_id: B, competencia: '2026-10', na_pasta_em: '2026-12-02T11:00:00Z' }),
+          ],
+          error: null,
+        };
+      }
+      if (op.fn === 'pasta_extratos_pendentes') {
+        if (opts.semExtratos) return { data: null, error: { code: '42883', message: 'function does not exist' } };
+        return {
+          data: [
+            {
+              statement_id: S1,
+              client_id: A,
+              razao_social: 'ALFA MODAS LTDA',
+              dominio_code: '105',
+              competencia: '2026-11',
+              banco_conta_contabil: '10002',
+              period_start: '2026-11-01',
+              period_end: '2026-11-30',
+              arquivo_nome: 'Extrato Itau.pdf',
+              formato: 'pdf',
+              extratos_no_mes: 2,
+              mesma_conta_no_mes: 1,
+            },
+            {
+              statement_id: 's-estranho',
+              client_id: A,
+              razao_social: 'ALFA MODAS LTDA',
+              dominio_code: '105',
+              competencia: '2026-11',
+              banco_conta_contabil: '10003',
+              period_start: '2026-11-01',
+              period_end: '2026-11-30',
+              arquivo_nome: 'extrato.bin',
+              formato: 'bin',
+              extratos_no_mes: 2,
+              mesma_conta_no_mes: 1,
+            },
+            ...(opts.muitosExtratos
+              ? Array.from({ length: 130 }, (_, i) => ({
+                  statement_id: `s-muitos-${i}`,
+                  client_id: B,
+                  razao_social: 'BETA COMERCIO LTDA',
+                  dominio_code: '20',
+                  competencia: '2026-10',
+                  banco_conta_contabil: `1${i}`,
+                  period_start: '2026-10-01',
+                  period_end: '2026-10-31',
+                  arquivo_nome: `extrato-${i}.pdf`,
+                  formato: 'pdf',
+                  extratos_no_mes: 130,
+                  mesma_conta_no_mes: 1,
+                  dominio_na_pasta_nome: null,
+                }))
+              : []),
           ],
           error: null,
         };
@@ -154,7 +228,7 @@ function montar(opts: { admin?: boolean; marcacoes?: Array<Record<string, unknow
     next();
   }, pastaRouter);
   app.use(errorHandler);
-  return { app, banco, chaves, marcados, marcacoes };
+  return { app, banco, chaves, marcados, marcacoes, originais };
 }
 
 beforeEach(() => limitePasta.limpar());
@@ -289,6 +363,65 @@ describe('/pasta-pc (o PC da Conferência Contábil)', () => {
       expect.objectContaining({ id: E1, nome: '(105) Dominio 11-2026 ALFA - conta 10002.txt', sha256: 'abc123' }),
     ]);
     expect(chaves[0]).toMatchObject({ ultimo_pc: 'DESKTOP-KTUUCTC', ultimo_uso_em: expect.any(String) });
+    // o extrato original vai junto, com o nome do arquivo do Domínio ("Extrato" no lugar de "Dominio");
+    // extensão desconhecida não vai
+    expect(banco.rpcOps).toContainEqual({ fn: 'pasta_extratos_pendentes', args: { p_owner: ESC, p_desde: '2026-10-01' } });
+    expect(res.body.extratos).toEqual([
+      { id: S1, nome: '(105) Extrato 11-2026 ALFA - conta 10002.pdf', competencia: '2026-11', empresa: 'ALFA MODAS LTDA', codigo: '105' },
+    ]);
+  });
+
+  it('originais: no máximo 100 por busca (o resto vem na próxima)', async () => {
+    const { app } = montar({ muitosExtratos: true });
+    const res = await request(app).get('/pasta-pc/pendentes?desde=2026-10').set('X-Chave-Pasta', CHAVE);
+    expect(res.status).toBe(200);
+    expect(res.body.extratos).toHaveLength(100);
+    expect(res.body.extratos[0]).toMatchObject({ id: S1 });
+  });
+
+  it('sem a lista dos originais (migration não aplicada): os arquivos do Domínio vêm do mesmo jeito', async () => {
+    const { app } = montar({ semExtratos: true });
+    const res = await request(app).get('/pasta-pc/pendentes?desde=2026-10').set('X-Chave-Pasta', CHAVE);
+    expect(res.status).toBe(200);
+    expect(res.body.arquivos).toHaveLength(1);
+    expect(res.body.extratos).toEqual([]);
+  });
+
+  it('baixa o extrato original (só com o arquivo do Domínio gerado) e marca como gravado', async () => {
+    const { app, banco, originais } = montar();
+    const arq = await request(app).get(`/pasta-pc/extratos/${S1}`).set('X-Chave-Pasta', CHAVE).buffer(true);
+    expect(arq.status).toBe(200);
+    expect(arq.headers['content-type']).toMatch(/^application\/pdf/);
+    expect(arq.headers['x-extrato-sha256']).toBe(createHash('sha256').update(PDF).digest('hex'));
+    expect(Buffer.from(arq.body as Buffer).equals(PDF)).toBe(true);
+    const busca = banco.ops.find((o) => o.table === 'statements' && o.verb === 'select');
+    expect(busca && filtro(busca, 'status')).toBe('gerado');
+    expect(banco.storageOps).toContainEqual({ bucket: 'statements', action: 'download', path: 'esc/s1/Extrato_Itau.pdf' });
+
+    const ok = await request(app)
+      .post(`/pasta-pc/extratos/${S1}/na-pasta`)
+      .set('X-Chave-Pasta', CHAVE)
+      .set('X-PC', 'PC/ESC*1')
+      .send({ nome: '11-2026\\(105) Extrato 11-2026 ALFA.pdf' });
+    expect(ok.status).toBe(204);
+    expect(originais).toEqual([
+      {
+        original_na_pasta_em: expect.any(String),
+        original_na_pasta_pc: 'PCESC1',
+        original_na_pasta_nome: '11-2026\\(105) Extrato 11-2026 ALFA.pdf',
+      },
+    ]);
+  });
+
+  it('extrato de outro escritório, sem chave ou id inválido: não acha', async () => {
+    const { app } = montar();
+    expect((await request(app).get(`/pasta-pc/extratos/${S1}`)).status).toBe(401);
+    expect((await request(app).get(`/pasta-pc/extratos/${S_OUTRO}`).set('X-Chave-Pasta', CHAVE)).status).toBe(404);
+    expect(
+      (await request(app).post(`/pasta-pc/extratos/${S_OUTRO}/na-pasta`).set('X-Chave-Pasta', CHAVE).send({ nome: 'x.pdf' })).status,
+    ).toBe(404);
+    expect((await request(app).get('/pasta-pc/extratos/abc').set('X-Chave-Pasta', CHAVE)).status).toBe(400);
+    expect((await request(app).post(`/pasta-pc/extratos/${S1}/na-pasta`).set('X-Chave-Pasta', CHAVE).send({})).status).toBe(400);
   });
 
   it('baixa o arquivo do escritório da chave e marca como gravado', async () => {

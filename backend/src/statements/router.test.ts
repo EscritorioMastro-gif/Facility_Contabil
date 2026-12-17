@@ -6,15 +6,15 @@ vi.mock('./parserClient.js', () => ({ callParser: vi.fn(), callParserExcel: vi.f
 import { callParser, callParserExcel, lerPlanilha } from './parserClient.js';
 import { statementsRouter } from './router.js';
 import { errorHandler } from '../middleware/error.js';
-import { makeFakeSupabase, type FakeHandler, type FakeOp } from '../test/fakeSupabase.js';
+import { makeFakeSupabase, type FakeHandler, type FakeOp, type FakeStorageHandler } from '../test/fakeSupabase.js';
 import { unprocessable } from '../lib/httpError.js';
 
 const mockedParser = vi.mocked(callParser);
 const mockedParserExcel = vi.mocked(callParserExcel);
 const mockedLerPlanilha = vi.mocked(lerPlanilha);
 
-function appWith(handler: FakeHandler) {
-  const { client, ops, storageOps } = makeFakeSupabase(handler);
+function appWith(handler: FakeHandler, storageHandler?: FakeStorageHandler) {
+  const { client, ops, storageOps } = makeFakeSupabase(handler, storageHandler);
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => {
@@ -640,11 +640,12 @@ describe('POST /statements/classificar', () => {
 describe('POST /statements/:id/reimport', () => {
   it('troca os lançamentos, mantém cliente/hist/saldo, volta pra revisão', async () => {
     mockedParser.mockResolvedValue(parseResult);
-    const { app, ops } = appWith(
+    const { app, ops, storageOps } = appWith(
       handlerFor({
         'statements.select': () => ({
           id: 's1',
           client_id: 'c1',
+          storage_path: 'esc-1/s1/novo.ofx',
           client: { id: 'c1', razao_social: 'EMPRESA C1', cnpj: '11222333000181' },
           hist_code_entrada: '138',
           hist_code_saida: '186',
@@ -670,6 +671,12 @@ describe('POST /statements/:id/reimport', () => {
     const ins = ops.findIndex((o) => o.table === 'transactions' && o.verb === 'insert');
     expect(del).toBeGreaterThanOrEqual(0);
     expect(del).toBeLessThan(ins);
+    // arquivo novo em caminho novo (mesmo com o mesmo nome); o antigo só sai depois de trocar
+    const up = storageOps.find((o) => o.action === 'upload')!;
+    expect(up.path).toMatch(/^esc-1\/s1\/r\d+_novo\.ofx$/);
+    const upd = ops.find((o) => o.table === 'statements' && o.verb === 'update');
+    expect((upd?.payload as { storage_path?: string }).storage_path).toBe(up.path);
+    expect(storageOps.at(-1)).toMatchObject({ action: 'remove', paths: ['esc-1/s1/novo.ofx'] });
   });
 
   it('404 se a importação não existe', async () => {
@@ -733,6 +740,63 @@ describe('POST /statements/:id/reimport', () => {
     expect(mockedParser).not.toHaveBeenCalled();
     expect(storageOps).toHaveLength(0);
     expect(ops.some((o) => o.table === 'transactions')).toBe(false);
+  });
+
+  it('sem guardar o arquivo novo no storage: recusa e NÃO troca nada (o original vai para a pasta da Conferência)', async () => {
+    mockedParser.mockResolvedValue(parseResult);
+    const { app, ops } = appWith(
+      handlerFor({
+        'statements.select': () => ({
+          id: 's1',
+          client_id: 'c1',
+          client: { id: 'c1', razao_social: 'EMPRESA C1', cnpj: '11222333000181' },
+          hist_code_entrada: '138',
+          hist_code_saida: '186',
+          saldo_inicial: '0',
+          status: 'gerado',
+        }),
+        'statements.update': (op) => ({ id: 's1', ...(op.payload as Record<string, unknown>) }),
+        'transactions.select': () => [],
+        'mapping_rules.select': () => [],
+      }),
+      (op) => (op.action === 'upload' ? { error: { message: 'storage fora do ar' } } : { error: null }),
+    );
+    const res = await request(app)
+      .post('/statements/s1/reimport')
+      .attach('file', Buffer.from('OFXHEADER:100\n<OFX></OFX>'), 'novo.ofx');
+    expect(res.status).toBe(503);
+    expect(res.body.error).toMatch(/nada foi trocado/);
+    expect(ops.some((o) => o.table === 'transactions' && (o.verb === 'delete' || o.verb === 'insert'))).toBe(false);
+    expect(ops.some((o) => o.table === 'statements' && o.verb === 'update')).toBe(false);
+  });
+
+  it('a troca dos lançamentos falha depois de guardar o arquivo novo: o antigo fica (nada some)', async () => {
+    mockedParser.mockResolvedValue(parseResult);
+    const { app, storageOps } = appWith((op) => {
+      if (op.table === 'statements' && op.verb === 'select') {
+        return {
+          data: {
+            id: 's1',
+            client_id: 'c1',
+            storage_path: 'esc-1/s1/extrato.pdf',
+            client: { id: 'c1', razao_social: 'EMPRESA C1', cnpj: '11222333000181' },
+            hist_code_entrada: '138',
+            hist_code_saida: '186',
+            saldo_inicial: '0',
+            status: 'gerado',
+          },
+          error: null,
+        };
+      }
+      if (op.table === 'transactions' && op.verb === 'delete') return { data: null, error: { message: 'banco fora do ar' } };
+      return { data: [], error: null };
+    });
+    const res = await request(app)
+      .post('/statements/s1/reimport')
+      .attach('file', Buffer.from('%PDF novo'), 'extrato.pdf');
+    expect(res.status).toBeGreaterThanOrEqual(500);
+    expect(storageOps.some((o) => o.action === 'remove')).toBe(false);
+    expect(storageOps.find((o) => o.action === 'upload')?.path).not.toBe('esc-1/s1/extrato.pdf');
   });
 
   it('erro do parser marca status erro e NÃO apaga os lançamentos', async () => {

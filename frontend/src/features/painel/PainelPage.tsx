@@ -543,8 +543,9 @@ function ChavePastaCard() {
           </h2>
           <p className="mt-1 text-slate-500">
             Qualquer PC que abrir a Conferência Contábil traz sozinho os arquivos gerados para a pasta{' '}
-            <span className="font-medium text-slate-700">Extratos do Facility</span>. Ele usa esta chave, que só serve para
-            baixar os arquivos do Domínio.
+            <span className="font-medium text-slate-700">Extratos do Facility</span>, com o extrato original (o PDF que
+            entrou na Classificação ou na Importação) ao lado de cada um. Ele usa esta chave, que só serve para baixar os
+            arquivos do Domínio e esses extratos.
           </p>
           <p className="mt-1 text-slate-500">
             O arquivo também é <span className="font-medium text-slate-700">gerado sozinho</span> quando o cliente aprova o

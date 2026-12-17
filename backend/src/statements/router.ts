@@ -651,7 +651,7 @@ statementsRouter.post('/:id/reimport', upload.single('file'), async (req, res, n
     const { data: stmt, error: sErr } = await supabase
       .from('statements')
       .select(
-        'id, client_id, hist_code_entrada, hist_code_saida, saldo_inicial, status, excel_mapeamento, aprovado_em, client:clients(id, razao_social, cnpj)',
+        'id, client_id, storage_path, hist_code_entrada, hist_code_saida, saldo_inicial, status, excel_mapeamento, aprovado_em, client:clients(id, razao_social, cnpj)',
       )
       .eq('id', statementId)
       .maybeSingle();
@@ -704,11 +704,20 @@ statementsRouter.post('/:id/reimport', upload.single('file'), async (req, res, n
       pedido: dto,
     });
 
-    const path = `${escritorioId}/${statementId}/${sanitizeName(req.file.originalname)}`;
+    // Caminho novo a cada reimportação: o arquivo antigo fica intacto até os
+    // lançamentos serem trocados (o original do extrato vai para a pasta da
+    // Conferência Contábil, 0045 — o guardado tem que ser sempre o destes
+    // lançamentos) e o storage_path muda, o que faz o original novo ir de novo.
+    const path = `${escritorioId}/${statementId}/r${Date.now()}_${sanitizeName(req.file.originalname)}`;
     const { error: upErr } = await supabase.storage
       .from(BUCKET)
       .upload(path, req.file.buffer, { contentType: tipoPorNome(req.file.originalname), upsert: true });
-    if (upErr) logger.warn({ upErr }, 'falha ao subir arquivo no storage (segue mesmo assim)');
+    // Sem guardar o arquivo novo, não troca nada (lá ficaria o antigo, como se
+    // fosse o deste extrato). Ainda não apagou nada — é só reimportar de novo.
+    if (upErr) {
+      logger.warn({ upErr }, 'reimportar: falha ao guardar o arquivo no storage — nada foi trocado');
+      throw new HttpError(503, 'Não deu para guardar o arquivo do extrato agora — nada foi trocado. Reimporte de novo.');
+    }
 
     // fora com os lançamentos antigos
     const { error: dErr } = await supabase
@@ -727,10 +736,17 @@ statementsRouter.post('/:id/reimport', upload.single('file'), async (req, res, n
       parsed,
       arquivoNome: req.file.originalname,
       formato,
-      storagePath: upErr ? null : path,
+      storagePath: path,
       statusFinal,
       conferencia,
     });
+
+    // trocou: o arquivo antigo não serve mais (falhar aqui só deixa um arquivo a mais no storage)
+    const antigo = (stmt as { storage_path?: string | null }).storage_path;
+    if (antigo && antigo !== path) {
+      const { error: rmErr } = await supabase.storage.from(BUCKET).remove([antigo]);
+      if (rmErr) logger.warn({ rmErr }, 'reimportar: não apagou o arquivo antigo do storage');
+    }
 
     res.json({ statement, transactions, warnings: parsed.warnings });
   } catch (err) {

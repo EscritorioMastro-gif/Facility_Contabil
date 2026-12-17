@@ -184,24 +184,99 @@ export type PendentePasta = {
   mesma_conta_no_mes: number;
 };
 
+/** O que o nome na pasta usa — o mesmo para o arquivo do Domínio e para o extrato original. */
+type ParaNome = Pick<
+  PendentePasta,
+  | 'razao_social'
+  | 'dominio_code'
+  | 'competencia'
+  | 'banco_conta_contabil'
+  | 'period_start'
+  | 'period_end'
+  | 'extratos_no_mes'
+  | 'mesma_conta_no_mes'
+>;
+
+/** Um extrato original que falta ir para a pasta (pasta_extratos_pendentes, migration 0045). */
+export type ExtratoPendente = ParaNome & {
+  statement_id: string;
+  client_id: string;
+  arquivo_nome: string;
+  formato: string;
+  /** Com que nome o último arquivo do Domínio do extrato foi parar na pasta (null: ainda não foi). */
+  dominio_na_pasta_nome?: string | null;
+};
+
 /** Caractere que o Windows não aceita em nome de arquivo. */
 const PROIBIDO = /[\\/:*?"<>|\u0000-\u001f]/g;
-const limpar = (s: string) => s.replace(PROIBIDO, '').replace(/\s+/g, ' ').trim().replace(/[. ]+$/, '');
+// ".." nunca: o PC recusa o nome (facility_pasta._nome_seguro)
+const limpar = (s: string) =>
+  s.replace(PROIBIDO, '').replace(/\.{2,}/g, '.').replace(/\s+/g, ' ').trim().replace(/[. ]+$/, '');
 const dia = (d: string | null) => (d ? d.slice(8, 10) : '');
 
 /**
- * Como o escritório já nomeava à mão: "(105) Dominio 11-2026 GG.txt" — código
- * no Domínio, mês do extrato e a 1ª palavra da razão social. Empresa com mais
- * de um extrato no mês ganha a conta do banco no nome; dois extratos da mesma
+ * Como o escritório já nomeava à mão: "(105) Dominio 11-2026 GG" — código no
+ * Domínio, mês do extrato e a 1ª palavra da razão social. Empresa com mais de
+ * um extrato no mês ganha a conta do banco no nome; dois extratos da mesma
  * conta no mês ganham os dias do período.
  */
-export function nomeNaPasta(p: PendentePasta): string {
+function baseNaPasta(p: ParaNome, oQue: 'Dominio' | 'Extrato'): string {
   const [ano, mes] = p.competencia.split('-');
   const apelido = limpar(p.razao_social.split(/\s+/)[0] ?? '');
-  let nome = `(${p.dominio_code}) Dominio ${mes}-${ano}${apelido ? ` ${apelido}` : ''}`;
+  let nome = `(${p.dominio_code}) ${oQue} ${mes}-${ano}${apelido ? ` ${apelido}` : ''}`;
   if (p.extratos_no_mes > 1) nome += ` - conta ${limpar(p.banco_conta_contabil ?? '') || 'sem conta'}`;
   if (p.mesma_conta_no_mes > 1 && p.period_start && p.period_end) {
     nome += ` - ${dia(p.period_start)} a ${dia(p.period_end)}`;
   }
-  return `${nome}.txt`;
+  return nome;
+}
+
+/** "(105) Dominio 11-2026 GG.txt" */
+export function nomeNaPasta(p: ParaNome): string {
+  return `${baseNaPasta(p, 'Dominio')}.txt`;
+}
+
+/**
+ * Extensão do original na pasta. Nunca .txt: lá, todo .txt é arquivo do
+ * Domínio (o robô da Conferência lê todos) — o extrato em .txt (CSV) vai como
+ * .csv.
+ */
+const EXTENSAO_DO_ORIGINAL: Record<string, string> = {
+  pdf: 'pdf',
+  ofx: 'ofx',
+  qfx: 'qfx',
+  csv: 'csv',
+  txt: 'csv',
+  xls: 'xls',
+  xlsx: 'xlsx',
+  xlsm: 'xlsm',
+};
+
+export function extensaoDoOriginal(arquivoNome: string, formato: string | null): string | null {
+  const ext = arquivoNome.includes('.') ? (arquivoNome.split('.').pop() ?? '').toLowerCase() : '';
+  return EXTENSAO_DO_ORIGINAL[ext] ?? EXTENSAO_DO_ORIGINAL[(formato ?? '').toLowerCase()] ?? null;
+}
+
+/** "11-2026\\(105) Dominio 11-2026 GG.txt" → código, mês e o resto do nome. */
+const RX_DOMINIO_NA_PASTA = /^\((\d{1,7})\) Dominio (\d{2}-\d{4})(.{0,150})\.txt$/;
+
+/**
+ * O extrato original ao lado do arquivo do Domínio, com o mesmo nome e
+ * "Extrato" no lugar de "Dominio": "(105) Extrato 11-2026 GG.pdf". Se o
+ * arquivo do Domínio já está na pasta, vale o nome com que ele está lá (a
+ * conta/os dias no nome dependem de quantos extratos o mês tinha quando ele
+ * foi; um nome feito à mão, fora do padrão, não conta). Sem extensão
+ * conhecida: null (não vai).
+ */
+export function nomeDoExtratoNaPasta(p: ExtratoPendente): string | null {
+  const ext = extensaoDoOriginal(p.arquivo_nome, p.formato);
+  if (!ext) return null;
+  const naPasta = (p.dominio_na_pasta_nome ?? '').split(/[\\/]/).pop() ?? '';
+  const m = RX_DOMINIO_NA_PASTA.exec(naPasta);
+  const [ano, mes] = p.competencia.split('-');
+  if (m && m[1] === p.dominio_code && m[2] === `${mes}-${ano}` && m[3]!.replace(PROIBIDO, '') === m[3]) {
+    const nome = `(${m[1]}) Extrato ${m[2]}${m[3]}.${ext}`;
+    if (!nome.includes('..')) return nome; // ".." o PC recusa ("GG..txt" → "GG..pdf")
+  }
+  return `${baseNaPasta(p, 'Extrato')}.${ext}`;
 }
