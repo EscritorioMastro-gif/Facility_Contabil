@@ -10,14 +10,18 @@ import { IconRaio, IconSetaDireita, IconSetaEsquerda, Spinner } from '@/componen
 import { Ajuda, Carregando, Etapas, PageHeader, PassoAjuda, Secao } from '@/components/ui';
 import { ETAPAS_EXCEL } from '@/lib/etapas';
 import { useCreateStatementExcel, useLerPlanilha, type ImportResult } from '@/features/statements/api';
+import { useClassificacoes } from '@/features/classificacao/api';
 import { useCabecalhoImportacao } from '../useCabecalhoImportacao';
 import { CamposCabecalho, NotaContaBanco } from '../CamposCabecalho';
 import { ResultadoImportacao } from '../ResultadoImportacao';
 import { MapeamentoPlanilha } from './MapeamentoPlanilha';
 import {
   SEM_COLUNAS,
+  chaveDaClassificacao,
+  classificacoesDaImportacao,
   colunasIniciais,
   colunasQueCabem,
+  letraColuna,
   lerLinhas,
   mapeamentoFinal,
   resumir,
@@ -40,7 +44,10 @@ function mensagem(err: unknown): string | null {
 /**
  * Nova importação Excel — planilha de controle do próprio cliente. Separada da
  * importação de extrato (PDF/OFX/CSV): aqui nada é adivinhado, o operador diz
- * qual coluna é Data, Valor e Histórico. Depois segue o fluxo normal (Revisão).
+ * qual coluna é Data, Valor e Histórico — e, se a planilha tiver, a
+ * Classificação de cada lançamento (vai pra coluna Classificação da Revisão;
+ * nome que não está na lista própria do cliente entra nela). Depois segue o
+ * fluxo normal (Revisão).
  */
 export function ExcelImportPage() {
   const cab = useCabecalhoImportacao();
@@ -59,6 +66,18 @@ export function ExcelImportPage() {
   const linhas = useMemo(() => (planilha ? lerLinhas(planilha, colunas) : []), [planilha, colunas]);
   const resumo = useMemo(() => resumir(linhas, invertidas), [linhas, invertidas]);
   const mapeamento = planilha ? mapeamentoFinal(planilha.aba, colunas, linhas, invertidas) : null;
+
+  // coluna Classificação: quais nomes ainda não estão na lista do cliente (entram nela ao importar)
+  const { data: listaDoCliente } = useClassificacoes(cab.clientId || undefined);
+  const classificacoes = useMemo(
+    () => (colunas.classificacao == null ? [] : classificacoesDaImportacao(linhas, invertidas)),
+    [colunas.classificacao, linhas, invertidas],
+  );
+  const novas = useMemo(() => {
+    if (!listaDoCliente) return null;
+    const existentes = new Set(listaDoCliente.map((c) => chaveDaClassificacao(c.direction, c.nome)));
+    return classificacoes.filter((c) => !existentes.has(c.chave));
+  }, [listaDoCliente, classificacoes]);
 
   function escolherColunas(e: React.FormEvent) {
     e.preventDefault();
@@ -214,6 +233,11 @@ export function ExcelImportPage() {
             vira entrada.</b> Linhas sem data ou sem valor (cabeçalho, títulos, totais) ficam de fora
             sozinhas.
           </p>
+          <p>
+            Se a planilha tiver a categoria de cada lançamento, marque a coluna como{' '}
+            <b>Classificação</b> (opcional): o texto dela aparece na coluna Classificação da Revisão, e
+            o nome que ainda não está na lista do cliente entra nela.
+          </p>
           {origemColunas === 'anterior' && (
             <p className="alert alert-success">
               Colunas da última importação Excel deste cliente — confira se a planilha continua do
@@ -225,7 +249,19 @@ export function ExcelImportPage() {
           )}
         </div>
 
-        <ResumoPlanilha resumo={resumo} falta={falta} />
+        <ResumoPlanilha
+          resumo={resumo}
+          falta={falta}
+          classificacao={
+            colunas.classificacao == null
+              ? null
+              : {
+                  coluna: letraColuna(colunas.classificacao),
+                  nomes: classificacoes.length,
+                  novas: novas?.map((c) => c.nome) ?? null,
+                }
+          }
+        />
 
         {planilha.truncado && (
           <p className="alert alert-warn">
@@ -260,7 +296,7 @@ export function ExcelImportPage() {
         descricao={
           <>
             Para a planilha de controle do próprio cliente. Na próxima tela você diz qual coluna é a data, o valor e o
-            histórico. Extrato de banco (PDF, OFX, CSV) continua na{' '}
+            histórico (e, se tiver, a classificação). Extrato de banco (PDF, OFX, CSV) continua na{' '}
             <Link to="/importar" className="link">
               Nova importação
             </Link>
@@ -308,7 +344,7 @@ export function ExcelImportPage() {
           <PassoAjuda n={1}>Escolha o cliente e arraste a planilha de controle dele (XLS ou XLSX).</PassoAjuda>
           <PassoAjuda n={2}>
             Diga qual coluna é a <b>data</b>, o <b>valor</b> e o <b>histórico</b>. Valor negativo vira saída; positivo vira
-            entrada.
+            entrada. Se a planilha tiver a categoria de cada lançamento, marque também a <b>classificação</b>.
           </PassoAjuda>
           <PassoAjuda n={3}>A escolha de colunas volta pronta na próxima planilha do mesmo cliente.</PassoAjuda>
           <NotaContaBanco cab={cab} />
@@ -318,7 +354,23 @@ export function ExcelImportPage() {
   );
 }
 
-function ResumoPlanilha({ resumo, falta }: { resumo: Resumo; falta: string[] }) {
+type ResumoClassificacao = {
+  coluna: string;
+  /** nomes diferentes (por direção) nos lançamentos que vão entrar */
+  nomes: number;
+  /** os que ainda não estão na lista do cliente (null = lista ainda carregando) */
+  novas: string[] | null;
+};
+
+function ResumoPlanilha({
+  resumo,
+  falta,
+  classificacao,
+}: {
+  resumo: Resumo;
+  falta: string[];
+  classificacao: ResumoClassificacao | null;
+}) {
   if (falta.length) {
     return (
       <p className="alert alert-warn">
@@ -351,6 +403,32 @@ function ResumoPlanilha({ resumo, falta }: { resumo: Resumo; falta: string[] }) 
       {motivos.length > 0 && (
         <p className="col-span-full text-xs text-slate-500">
           Ficam de fora {f.total} linha{f.total > 1 ? 's' : ''}: {motivos.join(' · ')}.
+        </p>
+      )}
+      {classificacao && <LinhaClassificacao c={classificacao} semClassificacao={resumo.semClassificacao} />}
+    </div>
+  );
+}
+
+function LinhaClassificacao({ c, semClassificacao }: { c: ResumoClassificacao; semClassificacao: number }) {
+  const MOSTRAR = 8;
+  const novas = c.novas ?? [];
+  const partes = [
+    `${c.nomes} classificaç${c.nomes === 1 ? 'ão' : 'ões'} diferente${c.nomes === 1 ? '' : 's'}`,
+    semClassificacao > 0 &&
+      `${semClassificacao} lançamento${semClassificacao === 1 ? '' : 's'} sem classificação`,
+  ].filter(Boolean);
+  return (
+    <div className="col-span-full space-y-1 border-t border-slate-100 pt-3 text-xs text-slate-500">
+      <p>
+        <span className="font-semibold text-slate-700">Classificação (coluna {c.coluna}):</span>{' '}
+        {partes.join(' · ')}.
+      </p>
+      {novas.length > 0 && (
+        <p className="text-amber-800">
+          {novas.length === 1 ? 'Ainda não está' : `${novas.length} ainda não estão`} na lista do cliente e{' '}
+          {novas.length === 1 ? 'entra' : 'entram'} nela ao importar: {novas.slice(0, MOSTRAR).join(', ')}
+          {novas.length > MOSTRAR ? ` e mais ${novas.length - MOSTRAR}` : ''}.
         </p>
       )}
     </div>

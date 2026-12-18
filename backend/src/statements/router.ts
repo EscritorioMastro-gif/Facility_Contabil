@@ -22,6 +22,7 @@ import { classify, memoryKey, type Rule } from '../rules/match.js';
 import { lerMemorias, reaplicarMemoria, type MemoriaReaplicada } from '../rules/reaplicar.js';
 import { gerarArquivoDominio } from './gerarArquivo.js';
 import { sugerirClassificacoes } from '../classificacoes/memoria.js';
+import { chaveDoItem, classificacoesPeloNome, nomeDaLista } from '../classificacoes/grupo.js';
 import { classificarPeloSistema } from '../classificacoes/sistema.js';
 import { impressaoDoExtrato } from './impressao.js';
 import { conferirTravas, type Conferencia, type PedidoTravas, type QuemEnvia } from './travas.js';
@@ -238,9 +239,35 @@ export async function gravarLancamentos(
         })
       : () => null;
 
+  // Nova importação Excel com a coluna Classificação: o nome escrito na planilha
+  // é a classificação do lançamento (o que não está na lista da empresa entra nela)
+  const escritas = p.parsed.transactions.filter((t) => t.classificacao?.trim());
+  let daPlanilha = new Map<string, string>();
+  if (escritas.length) {
+    try {
+      daPlanilha = await classificacoesPeloNome(supabase, {
+        ownerId: p.ownerId,
+        clientId: p.clientId,
+        itens: escritas.map((t) => ({ direction: t.direction, nome: t.classificacao! })),
+      });
+    } catch (err) {
+      // o operador pediu a coluna: sem ela não grava pela metade — o extrato vira erro (Histórico)
+      await supabase
+        .from('statements')
+        .update({ status: 'erro', erro_msg: 'falha ao gravar as classificações da planilha' })
+        .eq('id', p.statementId);
+      throw err;
+    }
+  }
+
   const rows = p.parsed.transactions.map((t, i) => {
     const m = classify(rules, { direction: t.direction, description: t.description });
-    const s = sugestao({ direction: t.direction, descricao: t.description });
+    const escrita = t.classificacao
+      ? daPlanilha.get(chaveDoItem({ direction: t.direction, nome: nomeDaLista(t.classificacao) }))
+      : undefined;
+    const s = escrita
+      ? { classificacao_id: escrita, origem: null }
+      : sugestao({ direction: t.direction, descricao: t.description });
     const histPadrao = t.direction === 'entrada' ? p.histEntrada : p.histSaida;
     return {
       owner_id: p.ownerId,

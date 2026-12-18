@@ -205,6 +205,65 @@ def test_historico_junta_as_colunas_na_ordem_da_planilha():
     assert r.transactions[1].description == "Venda balcão - Cliente A"
 
 
+def test_sem_coluna_de_classificacao_nada_muda():
+    r = parse_planilha(controle_xlsx(), ExcelMapeamento(**MAPA))
+    assert all(t.classificacao is None for t in r.transactions)
+    assert not any("classificação" in w for w in r.warnings)
+
+
+def test_coluna_de_classificacao_vai_em_cada_lancamento():
+    # C (Fornecedor/Cliente) como Classificação, só B no histórico
+    r = parse_planilha(controle_xlsx(), ExcelMapeamento(**{**MAPA, "historico": [1], "classificacao": 2}))
+    assert [(t.raw["linha"], t.description, t.classificacao) for t in r.transactions] == [
+        (4, "Saldo anterior", None),
+        (5, "Venda balcão", "Cliente A"),
+        (6, "Pix fornecedor", "Fornecedor B"),
+        (7, "Tarifa", None),
+        (9, "Aluguel", "Imobiliária C"),
+        (10, "Depósito", None),
+        (11, "", None),
+        (12, "Parcela 1/2", None),
+    ]
+    assert "5 lançamento(s) sem classificação na coluna C — linha(s) 4, 7, 10, 11, 12" in r.warnings
+
+
+def test_classificacao_mesclada_vale_pras_linhas_de_baixo():
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["Data", "Descrição", "Valor", "Categoria"])
+    ws.append([datetime(2026, 8, 1), "Pix Joana", -100, "  Bancas  "])
+    ws.append([datetime(2026, 8, 2), "Pix Maria", -200, None])
+    ws.merge_cells("D2:D3")
+    buf = io.BytesIO()
+    wb.save(buf)
+    r = parse_planilha(buf.getvalue(), ExcelMapeamento(aba=0, data=0, valor=2, historico=[1], classificacao=3))
+    assert [t.classificacao for t in r.transactions] == ["Bancas", "Bancas"]
+
+
+def test_classificacao_nao_divide_coluna_com_outra_funcao():
+    for col in (0, 3, 1):
+        with pytest.raises(PlanilhaInvalidaError, match="uma função"):
+            parse_planilha(controle_xlsx(), ExcelMapeamento(**{**MAPA, "classificacao": col}))
+    with pytest.raises(PlanilhaInvalidaError, match="coluna H não existe"):
+        parse_planilha(controle_xlsx(), ExcelMapeamento(**{**MAPA, "classificacao": 7}))
+
+
+def test_sugere_a_coluna_de_classificacao_pelo_cabecalho():
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    wb.active.append(["Data", "Histórico", "Classificação", "Valor"])
+    wb.active.append([datetime(2026, 8, 1), "Venda", "Receitas", 10])
+    buf = io.BytesIO()
+    wb.save(buf)
+    s = ler_planilha(buf.getvalue()).sugestao
+    assert (s.data, s.valor, s.historico, s.classificacao) == (0, 3, [1], 2)
+    # sem título de classificação/categoria: não sugere
+    assert ler_planilha(controle_xlsx()).sugestao.classificacao is None
+
+
 def test_aba_inexistente_na_importacao_e_erro():
     with pytest.raises(PlanilhaInvalidaError, match="não tem a aba 3"):
         parse_planilha(controle_xlsx(), ExcelMapeamento(**{**MAPA, "aba": 2}))
@@ -338,6 +397,14 @@ def test_endpoint_parse_excel():
     assert r.status_code == 200
     body = r.json()
     assert body["format"] == "xlsx" and len(body["transactions"]) == 7
+
+    r = client.post(
+        "/parse/excel",
+        files={"file": ("controle.xlsx", controle_xlsx(), XLSX_MIME)},
+        data={"mapeamento": json.dumps({**MAPA, "historico": [1], "classificacao": 2})},
+    )
+    assert r.status_code == 200
+    assert r.json()["transactions"][1]["classificacao"] == "Cliente A"
 
 
 def test_endpoint_parse_excel_mapeamento_invalido_da_422():

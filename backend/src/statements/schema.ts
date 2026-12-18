@@ -41,10 +41,17 @@ export const excelMapeamentoSchema = z
     historico: z.array(coluna).min(1, 'escolha a coluna do histórico').max(MAX_COLUNAS),
     /** linhas da planilha (1 = primeira) que o operador tirou da importação */
     excluir: z.array(z.number().int().min(1)).max(20_000).default([]),
+    /** coluna com a classificação de cada lançamento (opcional) — vira a classificação na Revisão */
+    classificacao: coluna.nullable().optional(),
   })
   .refine(
-    (m) => m.data !== m.valor && !m.historico.includes(m.data) && !m.historico.includes(m.valor),
-    'cada coluna só pode ter uma função (Data, Valor ou Histórico)',
+    (m) =>
+      m.data !== m.valor &&
+      !m.historico.includes(m.data) &&
+      !m.historico.includes(m.valor) &&
+      (m.classificacao == null ||
+        (m.classificacao !== m.data && m.classificacao !== m.valor && !m.historico.includes(m.classificacao))),
+    'cada coluna só pode ter uma função (Data, Valor, Histórico ou Classificação)',
   );
 
 export type ExcelMapeamento = z.infer<typeof excelMapeamentoSchema>;

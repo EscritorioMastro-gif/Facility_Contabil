@@ -117,6 +117,46 @@ export async function adicionarAoGrupo(
   return { incluidas: novas.length, reativadas: reativar.length };
 }
 
+/** Nome como vai pra lista: sem espaços sobrando, no máximo 120 letras (o limite da tela de cadastro). */
+export const nomeDaLista = (nome: string) => nome.trim().replace(/\s+/g, ' ').slice(0, 120).trim();
+
+/**
+ * Classificações que chegam escritas (coluna Classificação da Nova importação
+ * Excel): acha cada nome na lista da empresa — sem diferença de maiúsculas/
+ * espaços, ativa ou desativada — e o que não está nela entra na lista do grupo
+ * (como se tivesse sido cadastrado). Devolve o id de cada item pela `chaveDoItem`.
+ */
+export async function classificacoesPeloNome(
+  db: SupabaseClient,
+  p: { ownerId: string; clientId: string; itens: ItemDaLista[] },
+): Promise<Map<string, string>> {
+  const itens = p.itens
+    .map((i) => ({ direction: i.direction, nome: nomeDaLista(i.nome) }))
+    .filter((i) => i.nome.length > 0);
+  if (!itens.length) return new Map();
+
+  const ids = (lista: Classificacao[]) => {
+    const m = new Map<string, string>();
+    // mesmo nome com maiúsculas diferentes ("Bancas" e "BANCAS"): a ativa vale
+    for (const c of [...lista].sort((a, b) => Number(b.ativo) - Number(a.ativo))) {
+      if (!m.has(chaveDoItem(c))) m.set(chaveDoItem(c), c.id);
+    }
+    return m;
+  };
+
+  let achadas = ids(await listaDaEmpresa(db, p.clientId));
+  const faltam = new Map<string, ItemDaLista>();
+  for (const i of itens) {
+    const k = chaveDoItem(i);
+    if (!achadas.has(k) && !faltam.has(k)) faltam.set(k, i);
+  }
+  if (faltam.size) {
+    await adicionarAoGrupo(db, { ownerId: p.ownerId, clientId: p.clientId, itens: [...faltam.values()] });
+    achadas = ids(await listaDaEmpresa(db, p.clientId));
+  }
+  return achadas;
+}
+
 /**
  * Copia pra cada empresa do grupo o que está ativo nas outras e falta nela.
  * Não mexe no que já existe (desativado continua desativado).

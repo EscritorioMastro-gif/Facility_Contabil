@@ -44,6 +44,8 @@ export type ExcelMapeamento = {
   historico: number[];
   /** linhas da planilha (1 = primeira) tiradas da importação */
   excluir: number[];
+  /** coluna com a classificação de cada lançamento (opcional) — vira a classificação na Revisão */
+  classificacao?: number | null;
 };
 
 /** Célula da planilha: o texto, e já lida como data (ISO) e como valor (centavos com sinal) quando der. */
@@ -61,8 +63,8 @@ export type Planilha = {
   linhas: PlanilhaLinha[];
   total_linhas: number;
   truncado: boolean;
-  /** colunas achadas pelo cabeçalho (Data/Valor/Histórico) */
-  sugestao?: { data?: number; valor?: number; historico?: number[] };
+  /** colunas achadas pelo cabeçalho (Data/Valor/Histórico/Classificação) */
+  sugestao?: { data?: number; valor?: number; historico?: number[]; classificacao?: number };
 };
 
 export type StatementTotais = {

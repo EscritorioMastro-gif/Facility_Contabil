@@ -483,6 +483,94 @@ describe('POST /statements/excel', () => {
     ]);
   });
 
+  it('coluna Classificação: o nome escrito na planilha vira a classificação do lançamento', async () => {
+    mockedParserExcel.mockResolvedValue({
+      ...lidos,
+      transactions: [
+        { ...lidos.transactions[0]!, classificacao: '  bancas ' }, // já está na lista (BANCAS)
+        { ...lidos.transactions[1]!, classificacao: 'Receita  de vendas' }, // nova
+        { date: '2026-07-06', description: 'TARIFA', amount_cents: 500, direction: 'saida', raw: {}, classificacao: null },
+        { date: '2026-07-07', description: 'PIX', amount_cents: 700, direction: 'saida', raw: {}, classificacao: 'Receita de vendas' },
+      ],
+    });
+    type Item = { id: string; client_id: string; direction: string; nome: string; ativo: boolean; geral_id: null };
+    const lista: Item[] = [
+      { id: 'k-bancas', client_id: CLIENTE, direction: 'saida', nome: 'BANCAS', ativo: true, geral_id: null },
+      // mesmo nome, só que desativada e com outra grafia: a ativa vale
+      { id: 'k-velha', client_id: CLIENTE, direction: 'saida', nome: 'Bancas', ativo: false, geral_id: null },
+    ];
+    const { app, ops } = appWith(
+      handlerFor({
+        'clients.select': () => ({ id: 'c1', razao_social: 'EMPRESA C1', cnpj: '11222333000181' }),
+        'statements.insert': () => ({ id: 's1' }),
+        'statements.update': () => ({ id: 's1', status: 'revisao' }),
+        'transactions.insert': () => null,
+        'transactions.select': () => [],
+        'cliente_acessos.select': () => [],
+        'classificacoes.select': () => lista,
+        'classificacoes.upsert': (op) => {
+          for (const c of op.payload as Array<Omit<Item, 'id' | 'ativo'>>) {
+            lista.push({ ...c, id: `k-nova-${lista.length}`, ativo: true });
+          }
+          return null;
+        },
+      }),
+    );
+
+    const mapa = { ...MAPA, historico: [1], classificacao: 2 };
+    const res = await importar(app, mapa);
+
+    expect(res.status).toBe(201);
+    expect(mockedParserExcel).toHaveBeenCalledWith(expect.anything(), mapa);
+    const insert = ops.find((o) => o.table === 'statements' && o.verb === 'insert');
+    expect((insert?.payload as { excel_mapeamento: unknown }).excel_mapeamento).toEqual(mapa);
+
+    // só o que falta entra na lista — uma vez por direção, no nome limpo, do escritório
+    // (a lista é por direção: o mesmo nome numa entrada e numa saída são dois itens)
+    const upserts = ops.filter((o) => o.table === 'classificacoes' && o.verb === 'upsert');
+    expect(upserts).toHaveLength(1);
+    expect(upserts[0]!.payload).toEqual([
+      { owner_id: 'esc-1', client_id: CLIENTE, direction: 'entrada', nome: 'Receita de vendas', geral_id: null },
+      { owner_id: 'esc-1', client_id: CLIENTE, direction: 'saida', nome: 'Receita de vendas', geral_id: null },
+    ]);
+
+    const rows = ops.find((o) => o.table === 'transactions' && o.verb === 'insert')?.payload as Array<
+      Record<string, unknown>
+    >;
+    expect(rows.map((r) => [r.direction, r.classificacao_id, r.classificacao_origem])).toEqual([
+      ['saida', 'k-bancas', null],
+      ['entrada', 'k-nova-2', null],
+      ['saida', null, null],
+      ['saida', 'k-nova-3', null],
+    ]);
+  });
+
+  it('falha ao gravar as classificações da planilha: extrato vira erro, nada de lançamento', async () => {
+    mockedParserExcel.mockResolvedValue({
+      ...lidos,
+      transactions: [{ ...lidos.transactions[0]!, classificacao: 'Bancas' }],
+    });
+    const { app, ops } = appWith((op) =>
+      op.table === 'classificacoes'
+        ? { data: null, error: { message: 'boom', code: 'XX000' } }
+        : {
+            data:
+              op.table === 'clients'
+                ? { id: 'c1', razao_social: 'EMPRESA C1', cnpj: '11222333000181' }
+                : op.table === 'statements' && op.verb === 'insert'
+                  ? { id: 's1' }
+                  : null,
+            error: null,
+          },
+    );
+    const res = await importar(app, { ...MAPA, historico: [1], classificacao: 2 });
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    expect(ops.some((o) => o.table === 'transactions' && o.verb === 'insert')).toBe(false);
+    expect(
+      ops.some((o) => o.table === 'statements' && (o.payload as { status?: string } | undefined)?.status === 'erro'),
+    ).toBe(true);
+  });
+
   it('.xls fica como xls, .xlsm como xlsx; sem "excluir" grava lista vazia', async () => {
     mockedParserExcel.mockResolvedValue(lidos);
     const { app, ops } = appWith(
@@ -513,6 +601,9 @@ describe('POST /statements/excel', () => {
       { ...MAPA, historico: [] }, // sem histórico
       { aba: 0, valor: 3, historico: [1] }, // sem data
       { ...MAPA, data: 60 }, // além da última coluna que a tela mostra
+      { ...MAPA, classificacao: 0 }, // Classificação na coluna da Data
+      { ...MAPA, classificacao: 2 }, // Classificação numa coluna do Histórico
+      { ...MAPA, classificacao: 60 },
     ];
     for (const m of invalidos) {
       const res = await importar(app, m);

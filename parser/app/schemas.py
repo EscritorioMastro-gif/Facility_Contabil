@@ -14,6 +14,11 @@ class NormalizedTransaction(BaseModel):
     amount_cents: int = Field(ge=0, description="Valor absoluto em centavos")
     direction: Direction
     raw: dict[str, Any] = Field(default_factory=dict)
+    classificacao: str | None = Field(
+        default=None,
+        description="Nova importação Excel: o texto da coluna marcada como Classificação (vira a "
+        "classificação do lançamento na Revisão)",
+    )
 
 
 class ParseResult(BaseModel):
@@ -70,6 +75,7 @@ class PlanilhaSugestao(BaseModel):
     data: int | None = None
     valor: int | None = None
     historico: list[int] = Field(default_factory=list)
+    classificacao: int | None = None
 
 
 class PlanilhaResult(BaseModel):
@@ -94,4 +100,7 @@ class ExcelMapeamento(BaseModel):
     historico: list[int] = Field(min_length=1)
     excluir: list[int] = Field(
         default_factory=list, description="Linhas da planilha que o operador tirou da importação"
+    )
+    classificacao: int | None = Field(
+        default=None, ge=0, description="Coluna com a classificação de cada lançamento (opcional)"
     )

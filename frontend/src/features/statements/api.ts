@@ -147,7 +147,11 @@ export function useCreateStatementExcel() {
       anexarRespostas(fd, input.respostas);
       return api<ImportResult>('/api/statements/excel', { method: 'POST', body: fd });
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['statements'] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['statements'] });
+      // coluna Classificação: nomes novos entram na lista do cliente
+      qc.invalidateQueries({ queryKey: ['classificacoes'] });
+    },
   });
 }
 

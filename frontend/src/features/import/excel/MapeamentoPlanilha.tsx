@@ -122,6 +122,7 @@ export function MapeamentoPlanilha({
                       <option value="data">Data</option>
                       <option value="valor">Valor</option>
                       <option value="historico">Histórico</option>
+                      <option value="classificacao">Classificação</option>
                     </select>
                   </th>
                 );
@@ -199,6 +200,17 @@ function Resultado({ l, vai }: { l: LinhaLida; vai: boolean }) {
       <span className={`chip ${saida ? 'chip-red' : 'chip-green'}`}>
         {saida ? 'saída' : 'entrada'} {formatMoney(Math.abs(l.valor!))}
       </span>
+      {l.classificacao && (
+        <>
+          {' '}
+          <span
+            className="chip chip-brand inline-block max-w-[11rem] truncate align-middle"
+            title={`Classificação: ${l.classificacao}`}
+          >
+            {l.classificacao}
+          </span>
+        </>
+      )}
     </>
   );
 }

@@ -8,6 +8,8 @@ export type ParsedTransaction = {
   amount_cents: number;
   direction: 'entrada' | 'saida';
   raw: Record<string, unknown>;
+  /** Nova importação Excel: o texto da coluna marcada como Classificação */
+  classificacao?: string | null;
 };
 
 export type ParseResult = {
@@ -35,7 +37,7 @@ export type Planilha = {
   linhas: Array<{ n: number; c: Array<PlanilhaCelula | null> }>;
   total_linhas: number;
   truncado: boolean;
-  sugestao?: { data?: number; valor?: number; historico?: number[] };
+  sugestao?: { data?: number; valor?: number; historico?: number[]; classificacao?: number };
 };
 
 type Arquivo = { buffer: Buffer; originalname: string; mimetype: string };

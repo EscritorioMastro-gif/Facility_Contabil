@@ -1,8 +1,9 @@
-import type { ExcelMapeamento, Planilha } from '@/lib/types';
+import type { Direction, ExcelMapeamento, Planilha } from '@/lib/types';
 
-/** Função de cada coluna escolhida na tela (null = ainda não escolhida). */
-export type Colunas = { data: number | null; valor: number | null; historico: number[] };
-export type Funcao = 'data' | 'valor' | 'historico';
+/** Função de cada coluna escolhida na tela (null = ainda não escolhida).
+ *  Classificação é opcional: o texto dela vira a classificação do lançamento. */
+export type Colunas = { data: number | null; valor: number | null; historico: number[]; classificacao: number | null };
+export type Funcao = 'data' | 'valor' | 'historico' | 'classificacao';
 
 export type Situacao = 'entra' | 'sem_data' | 'sem_valor' | 'valor_zero';
 
@@ -16,9 +17,11 @@ export type LinhaLida = {
   /** centavos com sinal: negativo = saída, positivo = entrada */
   valor?: number;
   historico: string;
+  /** texto da coluna Classificação ('' = sem coluna ou célula vazia) */
+  classificacao: string;
 };
 
-export const SEM_COLUNAS: Colunas = { data: null, valor: null, historico: [] };
+export const SEM_COLUNAS: Colunas = { data: null, valor: null, historico: [], classificacao: null };
 
 /** 0 → A, 25 → Z, 26 → AA. */
 export function letraColuna(i: number): string {
@@ -30,19 +33,22 @@ export function letraColuna(i: number): string {
 export function funcaoDa(colunas: Colunas, col: number): Funcao | null {
   if (colunas.data === col) return 'data';
   if (colunas.valor === col) return 'valor';
+  if (colunas.classificacao === col) return 'classificacao';
   return colunas.historico.includes(col) ? 'historico' : null;
 }
 
-/** Dá uma função à coluna. Data e Valor são de uma coluna só (escolher em outra
- *  tira da anterior); Histórico pode ter várias — os textos são juntados. */
+/** Dá uma função à coluna. Data, Valor e Classificação são de uma coluna só
+ *  (escolher em outra tira da anterior); Histórico pode ter várias — os textos são juntados. */
 export function definirFuncao(colunas: Colunas, col: number, funcao: Funcao | null): Colunas {
   const sem: Colunas = {
     data: colunas.data === col ? null : colunas.data,
     valor: colunas.valor === col ? null : colunas.valor,
     historico: colunas.historico.filter((h) => h !== col),
+    classificacao: colunas.classificacao === col ? null : colunas.classificacao,
   };
   if (funcao === 'data') return { ...sem, data: col };
   if (funcao === 'valor') return { ...sem, valor: col };
+  if (funcao === 'classificacao') return { ...sem, classificacao: col };
   if (funcao === 'historico') return { ...sem, historico: [...sem.historico, col].sort((a, b) => a - b) };
   return sem;
 }
@@ -54,6 +60,7 @@ export function colunasQueCabem(colunas: Colunas, n: number): Colunas {
     data: cabe(colunas.data) ? colunas.data : null,
     valor: cabe(colunas.valor) ? colunas.valor : null,
     historico: colunas.historico.filter(cabe),
+    classificacao: cabe(colunas.classificacao) ? colunas.classificacao : null,
   };
 }
 
@@ -65,7 +72,12 @@ export function colunasIniciais(
 ): { colunas: Colunas; origem: 'anterior' | 'cabecalho' | null } {
   if (anterior) {
     const c = colunasQueCabem(
-      { data: anterior.data, valor: anterior.valor, historico: anterior.historico },
+      {
+        data: anterior.data,
+        valor: anterior.valor,
+        historico: anterior.historico,
+        classificacao: anterior.classificacao ?? null,
+      },
       planilha.colunas,
     );
     if (c.data != null && c.valor != null && c.historico.length) return { colunas: c, origem: 'anterior' };
@@ -73,7 +85,12 @@ export function colunasIniciais(
   const s = planilha.sugestao;
   if (s) {
     const c = colunasQueCabem(
-      { data: s.data ?? null, valor: s.valor ?? null, historico: s.historico ?? [] },
+      {
+        data: s.data ?? null,
+        valor: s.valor ?? null,
+        historico: s.historico ?? [],
+        classificacao: s.classificacao ?? null,
+      },
       planilha.colunas,
     );
     if (c.data != null || c.valor != null || c.historico.length) return { colunas: c, origem: 'cabecalho' };
@@ -122,8 +139,32 @@ export function lerLinhas(planilha: Planilha, colunas: Colunas): LinhaLida[] {
       data: data ?? undefined,
       valor: valor ?? undefined,
       historico: texto,
+      classificacao: cel(colunas.classificacao)?.t ?? '',
     };
   });
+}
+
+/** Nome como a lista de classificações guarda (mesma limpeza do backend — classificacoes/grupo.ts). */
+export const nomeDaClassificacao = (nome: string) => nome.trim().replace(/\s+/g, ' ').slice(0, 120).trim();
+
+/** Mesmo item da lista = mesma direção e mesmo nome, sem diferença de maiúsculas/espaços. */
+export const chaveDaClassificacao = (direction: Direction, nome: string) =>
+  `${direction}\u0000${nomeDaClassificacao(nome).toLocaleLowerCase('pt-BR')}`;
+
+/** Classificações (uma por direção e nome) dos lançamentos que vão entrar, na ordem da planilha. */
+export function classificacoesDaImportacao(
+  linhas: LinhaLida[],
+  invertidas: ReadonlySet<number>,
+): Array<{ chave: string; direction: Direction; nome: string }> {
+  const vistas = new Map<string, { chave: string; direction: Direction; nome: string }>();
+  for (const l of linhas) {
+    const nome = nomeDaClassificacao(l.classificacao);
+    if (!nome || !incluida(l, invertidas)) continue;
+    const direction: Direction = l.valor! < 0 ? 'saida' : 'entrada';
+    const chave = chaveDaClassificacao(direction, nome);
+    if (!vistas.has(chave)) vistas.set(chave, { chave, direction, nome });
+  }
+  return [...vistas.values()];
 }
 
 /** Vai pra importação? As que "entram", menos as de saldo/total — o operador
@@ -140,6 +181,8 @@ export type Resumo = {
   inicio: string | null;
   fim: string | null;
   fora: { total: number; semData: number; semValor: number; zero: number; saldo: number; tiradas: number };
+  /** lançamentos que vão entrar sem nada na coluna Classificação */
+  semClassificacao: number;
 };
 
 export function resumir(linhas: LinhaLida[], invertidas: ReadonlySet<number>): Resumo {
@@ -150,10 +193,12 @@ export function resumir(linhas: LinhaLida[], invertidas: ReadonlySet<number>): R
     inicio: null,
     fim: null,
     fora: { total: 0, semData: 0, semValor: 0, zero: 0, saldo: 0, tiradas: 0 },
+    semClassificacao: 0,
   };
   for (const l of linhas) {
     if (incluida(l, invertidas)) {
       r.lancamentos++;
+      if (!nomeDaClassificacao(l.classificacao)) r.semClassificacao++;
       const lado = l.valor! < 0 ? r.saidas : r.entradas;
       lado.n++;
       lado.cents += Math.abs(l.valor!);
@@ -185,5 +230,6 @@ export function mapeamentoFinal(
     valor: colunas.valor,
     historico: [...colunas.historico].sort((a, b) => a - b),
     excluir: linhas.filter((l) => l.situacao === 'entra' && !incluida(l, invertidas)).map((l) => l.n),
+    ...(colunas.classificacao != null ? { classificacao: colunas.classificacao } : {}),
   };
 }
