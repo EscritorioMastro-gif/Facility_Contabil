@@ -1,7 +1,14 @@
 import type { CabecalhoImportacao } from './useCabecalhoImportacao';
 
 /** Campos do cabeçalho da importação: cliente, conta do banco, lote e históricos. */
-export function CamposCabecalho({ cab }: { cab: CabecalhoImportacao }) {
+export function CamposCabecalho({
+  cab,
+  contaOpcional = false,
+}: {
+  cab: CabecalhoImportacao;
+  /** planilha Excel: com a coluna Banco, a conta é informada por banco na tela seguinte */
+  contaOpcional?: boolean;
+}) {
   const { selected } = cab;
   return (
     <>
@@ -25,7 +32,7 @@ export function CamposCabecalho({ cab }: { cab: CabecalhoImportacao }) {
           ))}
         </select>
         {selected && !selected.banco_conta_contabil && (
-          <p className="hint text-amber-700">Esse cliente ainda não tem conta do banco no cadastro — digite abaixo.</p>
+          <p className="hint text-amber-700">Esse cliente ainda não tem conta do banco no cadastro — digite abaixo{contaOpcional ? ', ou deixe em branco se a planilha tiver a coluna Banco' : ''}.</p>
         )}
       </div>
 
@@ -40,7 +47,7 @@ export function CamposCabecalho({ cab }: { cab: CabecalhoImportacao }) {
             value={cab.contaBanco}
             onChange={(e) => cab.setContaBanco(e.target.value)}
             placeholder="ex: 10002"
-            required
+            required={!contaOpcional}
           />
         </div>
         <div className="col-span-2 sm:col-span-1">

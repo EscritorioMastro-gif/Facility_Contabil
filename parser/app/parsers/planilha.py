@@ -1,8 +1,8 @@
 """Planilha Excel própria do cliente (controle interno) — "Nova importação Excel".
 
 Não tenta adivinhar o layout como os leitores de extrato: o operador diz qual
-coluna é Data, Valor e Histórico — e, se a planilha tiver, a Classificação de
-cada lançamento (opcional). Duas etapas:
+coluna é Data, Valor e Histórico — e, se a planilha tiver, a Classificação e o
+Banco de cada lançamento (opcionais). Duas etapas:
 
   1. `ler_planilha` devolve a aba como grade. Cada célula vem com o texto e já
      lida como data (`d`) e como valor (`v`, centavos com sinal) quando der.
@@ -358,6 +358,13 @@ def _titulo_classificacao(t: str) -> bool:
     return len(t) <= 40 and ("classifica" in t or "categoria" in t)
 
 
+def _titulo_banco(t: str) -> bool:
+    # só "conta" não: em planilha de controle costuma ser a conta contábil / categoria
+    return len(t) <= 40 and (
+        t == "bancos" or re.match(r"banco\b", t) is not None or t.startswith(("conta banc", "conta corrente", "instituicao fin"))
+    )
+
+
 def _sugerir(linhas: list[PlanilhaLinha]) -> PlanilhaSugestao | None:
     """Colunas pelo cabeçalho (linha com título de data E de valor). Com várias
     colunas de valor, só sugere a que se chama exatamente "Valor" (ex.: "Valor
@@ -380,7 +387,17 @@ def _sugerir(linhas: list[PlanilhaLinha]) -> PlanilhaSugestao | None:
             ),
             None,
         )
-        return PlanilhaSugestao(data=data, valor=valor, historico=historico, classificacao=classificacao)
+        banco = next(
+            (
+                i
+                for i, t in enumerate(titulos)
+                if i not in (data, valor, classificacao, *historico) and _titulo_banco(t)
+            ),
+            None,
+        )
+        return PlanilhaSugestao(
+            data=data, valor=valor, historico=historico, classificacao=classificacao, banco=banco
+        )
     return None
 
 
@@ -425,19 +442,16 @@ def _lista(ns: list[int], limite: int = 15) -> str:
 
 def parse_planilha(content: bytes, mapa: ExcelMapeamento) -> ParseResult:
     classif = mapa.classificacao
-    if (
-        mapa.data == mapa.valor
-        or mapa.data in mapa.historico
-        or mapa.valor in mapa.historico
-        or (classif is not None and classif in (mapa.data, mapa.valor, *mapa.historico))
-    ):
+    opcionais = [c for c in (classif, mapa.banco) if c is not None]
+    escolhidas = [mapa.data, mapa.valor, *set(mapa.historico), *opcionais]
+    if len(set(escolhidas)) != len(escolhidas):
         raise PlanilhaInvalidaError(
-            "cada coluna só pode ter uma função (Data, Valor, Histórico ou Classificação)"
+            "cada coluna só pode ter uma função (Data, Valor, Histórico, Classificação ou Banco)"
         )
 
     formato, abas, idx, matriz, epoch1904, mesclas = _abrir(content, mapa.aba, estrita=True)
     largura = min(max((len(r) for r in matriz), default=0), MAX_COLUNAS)
-    maior = max(mapa.data, mapa.valor, *mapa.historico, *([] if classif is None else [classif]))
+    maior = max(escolhidas)
     if maior >= largura:
         raise PlanilhaInvalidaError(f"a coluna {letra_coluna(maior)} não existe na aba \"{abas[idx].nome}\"")
     _aplicar_mesclas(matriz, mesclas)
@@ -452,6 +466,7 @@ def parse_planilha(content: bytes, mapa: ExcelMapeamento) -> ParseResult:
     tiradas: list[int] = []
     sem_historico: list[int] = []
     sem_classificacao: list[int] = []
+    sem_banco: list[int] = []
 
     def celula(bruta: list[object], c: int) -> PlanilhaCelula | None:
         return _celula(bruta[c], epoch1904) if c < len(bruta) else None
@@ -486,6 +501,12 @@ def parse_planilha(content: bytes, mapa: ExcelMapeamento) -> ParseResult:
             classificacao = cc.t if cc and cc.t else None
             if not classificacao:
                 sem_classificacao.append(n)
+        banco: str | None = None
+        if mapa.banco is not None:
+            cb = celula(bruta, mapa.banco)
+            banco = cb.t if cb and cb.t else None
+            if not banco:
+                sem_banco.append(n)
         txns.append(
             NormalizedTransaction(
                 date=d,
@@ -494,6 +515,7 @@ def parse_planilha(content: bytes, mapa: ExcelMapeamento) -> ParseResult:
                 direction="saida" if v < 0 else "entrada",
                 raw={"linha": n, "aba": abas[idx].nome},
                 classificacao=classificacao,
+                banco=banco,
             )
         )
         datas.append(date.fromisoformat(d))
@@ -519,6 +541,10 @@ def parse_planilha(content: bytes, mapa: ExcelMapeamento) -> ParseResult:
         warnings.append(
             f"{len(sem_classificacao)} lançamento(s) sem classificação na coluna {L(classif)} — "
             f"linha(s) {_lista(sem_classificacao)}"
+        )
+    if sem_banco:
+        warnings.append(
+            f"{len(sem_banco)} lançamento(s) sem banco na coluna {L(mapa.banco)} — linha(s) {_lista(sem_banco)}"
         )
 
     return ParseResult(

@@ -46,7 +46,15 @@ export type ExcelMapeamento = {
   excluir: number[];
   /** coluna com a classificação de cada lançamento (opcional) — vira a classificação na Revisão */
   classificacao?: number | null;
+  /** coluna com o banco de cada lançamento (opcional) — cada banco vira um extrato.
+   *  null = o operador não quis; ausente = importação de antes dessa coluna existir */
+  banco?: number | null;
+  /** no extrato gravado: os bancos da planilha que entraram nele */
+  bancos?: string[];
 };
+
+/** Conta contábil de um banco da empresa, guardada na última importação com a coluna Banco. */
+export type BancoDaMemoria = { chave: string; nome: string; conta_contabil: string };
 
 /** Célula da planilha: o texto, e já lida como data (ISO) e como valor (centavos com sinal) quando der. */
 export type PlanilhaCelula = { t: string; d?: string; v?: number };
@@ -63,8 +71,8 @@ export type Planilha = {
   linhas: PlanilhaLinha[];
   total_linhas: number;
   truncado: boolean;
-  /** colunas achadas pelo cabeçalho (Data/Valor/Histórico/Classificação) */
-  sugestao?: { data?: number; valor?: number; historico?: number[]; classificacao?: number };
+  /** colunas achadas pelo cabeçalho (Data/Valor/Histórico/Classificação/Banco) */
+  sugestao?: { data?: number; valor?: number; historico?: number[]; classificacao?: number; banco?: number };
 };
 
 export type StatementTotais = {

@@ -2,8 +2,15 @@ import type { Direction, ExcelMapeamento, Planilha } from '@/lib/types';
 
 /** Função de cada coluna escolhida na tela (null = ainda não escolhida).
  *  Classificação é opcional: o texto dela vira a classificação do lançamento. */
-export type Colunas = { data: number | null; valor: number | null; historico: number[]; classificacao: number | null };
-export type Funcao = 'data' | 'valor' | 'historico' | 'classificacao';
+export type Colunas = {
+  data: number | null;
+  valor: number | null;
+  historico: number[];
+  classificacao: number | null;
+  /** opcional: cada banco da coluna vira um extrato, com a conta contábil dele */
+  banco: number | null;
+};
+export type Funcao = 'data' | 'valor' | 'historico' | 'classificacao' | 'banco';
 
 export type Situacao = 'entra' | 'sem_data' | 'sem_valor' | 'valor_zero';
 
@@ -19,9 +26,11 @@ export type LinhaLida = {
   historico: string;
   /** texto da coluna Classificação ('' = sem coluna ou célula vazia) */
   classificacao: string;
+  /** texto da coluna Banco ('' = sem coluna ou célula vazia) */
+  banco: string;
 };
 
-export const SEM_COLUNAS: Colunas = { data: null, valor: null, historico: [], classificacao: null };
+export const SEM_COLUNAS: Colunas = { data: null, valor: null, historico: [], classificacao: null, banco: null };
 
 /** 0 → A, 25 → Z, 26 → AA. */
 export function letraColuna(i: number): string {
@@ -34,10 +43,11 @@ export function funcaoDa(colunas: Colunas, col: number): Funcao | null {
   if (colunas.data === col) return 'data';
   if (colunas.valor === col) return 'valor';
   if (colunas.classificacao === col) return 'classificacao';
+  if (colunas.banco === col) return 'banco';
   return colunas.historico.includes(col) ? 'historico' : null;
 }
 
-/** Dá uma função à coluna. Data, Valor e Classificação são de uma coluna só
+/** Dá uma função à coluna. Data, Valor, Classificação e Banco são de uma coluna só
  *  (escolher em outra tira da anterior); Histórico pode ter várias — os textos são juntados. */
 export function definirFuncao(colunas: Colunas, col: number, funcao: Funcao | null): Colunas {
   const sem: Colunas = {
@@ -45,10 +55,12 @@ export function definirFuncao(colunas: Colunas, col: number, funcao: Funcao | nu
     valor: colunas.valor === col ? null : colunas.valor,
     historico: colunas.historico.filter((h) => h !== col),
     classificacao: colunas.classificacao === col ? null : colunas.classificacao,
+    banco: colunas.banco === col ? null : colunas.banco,
   };
   if (funcao === 'data') return { ...sem, data: col };
   if (funcao === 'valor') return { ...sem, valor: col };
   if (funcao === 'classificacao') return { ...sem, classificacao: col };
+  if (funcao === 'banco') return { ...sem, banco: col };
   if (funcao === 'historico') return { ...sem, historico: [...sem.historico, col].sort((a, b) => a - b) };
   return sem;
 }
@@ -61,6 +73,7 @@ export function colunasQueCabem(colunas: Colunas, n: number): Colunas {
     valor: cabe(colunas.valor) ? colunas.valor : null,
     historico: colunas.historico.filter(cabe),
     classificacao: cabe(colunas.classificacao) ? colunas.classificacao : null,
+    banco: cabe(colunas.banco) ? colunas.banco : null,
   };
 }
 
@@ -71,12 +84,17 @@ export function colunasIniciais(
   anterior: ExcelMapeamento | null,
 ): { colunas: Colunas; origem: 'anterior' | 'cabecalho' | null } {
   if (anterior) {
+    // importação de antes da coluna Banco existir: vale a sugerida pelo cabeçalho, se estiver livre
+    const usadas = [anterior.data, anterior.valor, ...anterior.historico, anterior.classificacao];
+    const sugerida = planilha.sugestao?.banco ?? null;
+    const banco = anterior.banco !== undefined ? anterior.banco : usadas.includes(sugerida) ? null : sugerida;
     const c = colunasQueCabem(
       {
         data: anterior.data,
         valor: anterior.valor,
         historico: anterior.historico,
         classificacao: anterior.classificacao ?? null,
+        banco,
       },
       planilha.colunas,
     );
@@ -90,6 +108,7 @@ export function colunasIniciais(
         valor: s.valor ?? null,
         historico: s.historico ?? [],
         classificacao: s.classificacao ?? null,
+        banco: s.banco ?? null,
       },
       planilha.colunas,
     );
@@ -140,6 +159,7 @@ export function lerLinhas(planilha: Planilha, colunas: Colunas): LinhaLida[] {
       valor: valor ?? undefined,
       historico: texto,
       classificacao: cel(colunas.classificacao)?.t ?? '',
+      banco: cel(colunas.banco)?.t ?? '',
     };
   });
 }
@@ -165,6 +185,39 @@ export function classificacoesDaImportacao(
     if (!vistas.has(chave)) vistas.set(chave, { chave, direction, nome });
   }
   return [...vistas.values()];
+}
+
+/** Acima disso a coluna escolhida não é a do banco — mesmo limite do backend (statements/bancos.ts). */
+export const MAX_BANCOS = 20;
+
+/** Mesmo banco = mesmo nome sem diferença de acento, maiúsculas ou espaços ("Itaú" = "ITAU").
+ *  Igual a `chaveDoBanco` do backend. '' = linha sem banco. */
+export const chaveDoBanco = (nome: string) => normalizar(nome.trim().replace(/\s+/g, ' ').slice(0, 200)).slice(0, 200).trim();
+
+export type ResumoBanco = {
+  chave: string;
+  /** como está na planilha ('' = linhas sem banco) */
+  nome: string;
+  entradas: { n: number; cents: number };
+  saidas: { n: number; cents: number };
+};
+
+/** Os bancos dos lançamentos que vão entrar, na ordem da planilha (as linhas sem banco no fim). */
+export function bancosDaImportacao(linhas: LinhaLida[], invertidas: ReadonlySet<number>): ResumoBanco[] {
+  const vistos = new Map<string, ResumoBanco>();
+  for (const l of linhas) {
+    if (!incluida(l, invertidas)) continue;
+    const chave = chaveDoBanco(l.banco);
+    let b = vistos.get(chave);
+    if (!b) {
+      b = { chave, nome: l.banco.trim(), entradas: { n: 0, cents: 0 }, saidas: { n: 0, cents: 0 } };
+      vistos.set(chave, b);
+    }
+    const lado = l.valor! < 0 ? b.saidas : b.entradas;
+    lado.n++;
+    lado.cents += Math.abs(l.valor!);
+  }
+  return [...vistos.values()].sort((a, b) => Number(!a.chave) - Number(!b.chave));
 }
 
 /** Vai pra importação? As que "entram", menos as de saldo/total — o operador
@@ -231,5 +284,6 @@ export function mapeamentoFinal(
     historico: [...colunas.historico].sort((a, b) => a - b),
     excluir: linhas.filter((l) => l.situacao === 'entra' && !incluida(l, invertidas)).map((l) => l.n),
     ...(colunas.classificacao != null ? { classificacao: colunas.classificacao } : {}),
+    banco: colunas.banco,
   };
 }

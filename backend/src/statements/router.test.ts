@@ -347,10 +347,10 @@ describe('POST /statements/excel/planilha', () => {
       .attach('file', Buffer.from('PK'), 'controle.xlsx');
 
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ planilha, mapeamento_anterior: anterior });
+    expect(res.body).toEqual({ planilha, bancos: [], mapeamento_anterior: anterior });
     // sem aba escolhida na tela: abre na aba da última importação
     expect(mockedLerPlanilha).toHaveBeenCalledWith(expect.objectContaining({ originalname: 'controle.xlsx' }), 1);
-    expect(ops).toHaveLength(1);
+    expect(ops.map((o) => `${o.table}.${o.verb}`)).toEqual(['statements.select', 'cliente_bancos.select']);
     const [busca] = ops;
     expect(busca).toMatchObject({ table: 'statements', verb: 'select', limit: 1, single: 'maybeSingle' });
     expect(busca!.filters).toEqual([['client_id', CLIENTE]]);
@@ -387,7 +387,7 @@ describe('POST /statements/excel/planilha', () => {
 
     const sem = await request(app).post('/statements/excel/planilha').attach('file', Buffer.from('x'), 'c.xls');
     expect(sem.status).toBe(200);
-    expect(ops).toHaveLength(1); // só a busca do primeiro pedido
+    expect(ops).toHaveLength(2); // só as buscas do primeiro pedido: última importação e contas dos bancos
   });
 
   it('falha ao buscar a última importação não impede de abrir a planilha', async () => {

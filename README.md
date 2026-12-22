@@ -59,6 +59,11 @@ progresso, barra de ações) e os estilos base em `frontend/src/index.css`.
    de fora sozinhas; linha de "saldo"/"total" nasce desmarcada; qualquer linha
    pode ser tirada. Dali segue o mesmo fluxo (Revisão → arquivo do Domínio), e
    a escolha de colunas volta pronta na próxima planilha do cliente.
+   Planilha com **mais de um banco**: marque a coluna **Banco** e informe a
+   conta contábil de cada um. A conta fica na memória do cliente
+   (`cliente_bancos`, migration `0046`) e volta preenchida no mês seguinte;
+   corrigir a conta do banco na Revisão corrige a memória. Cada conta de banco
+   vira um extrato, com a sua revisão e o seu arquivo do Domínio.
 2. **Revisa** — por linha: conta contábil da contrapartida, código de histórico e
    complemento (texto livre). Ações em massa por entrada/saída, e dá pra **inativar**
    lançamentos que não devem ir pro arquivo. Ao salvar, cada classificação vira

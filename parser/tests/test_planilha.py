@@ -264,6 +264,44 @@ def test_sugere_a_coluna_de_classificacao_pelo_cabecalho():
     assert ler_planilha(controle_xlsx()).sugestao.classificacao is None
 
 
+def test_coluna_de_banco_vai_em_cada_lancamento():
+    # C (Fornecedor/Cliente) no papel de Banco
+    r = parse_planilha(controle_xlsx(), ExcelMapeamento(**{**MAPA, "historico": [1], "banco": 2}))
+    assert [(t.raw["linha"], t.banco) for t in r.transactions][:4] == [
+        (4, None),
+        (5, "Cliente A"),
+        (6, "Fornecedor B"),
+        (7, None),
+    ]
+    assert "5 lançamento(s) sem banco na coluna C — linha(s) 4, 7, 10, 11, 12" in r.warnings
+    # sem a coluna: nada muda
+    r = parse_planilha(controle_xlsx(), ExcelMapeamento(**MAPA))
+    assert all(t.banco is None for t in r.transactions) and not any("banco" in w for w in r.warnings)
+
+
+def test_banco_nao_divide_coluna_com_outra_funcao():
+    for extra in ({"banco": 0}, {"banco": 3}, {"banco": 1}, {"historico": [1], "classificacao": 2, "banco": 2}):
+        with pytest.raises(PlanilhaInvalidaError, match="uma função"):
+            parse_planilha(controle_xlsx(), ExcelMapeamento(**{**MAPA, **extra}))
+    with pytest.raises(PlanilhaInvalidaError, match="coluna H não existe"):
+        parse_planilha(controle_xlsx(), ExcelMapeamento(**{**MAPA, "banco": 7}))
+
+
+@pytest.mark.parametrize(
+    ("titulo", "esperado"),
+    [("Banco", 2), ("BANCOS", 2), ("Banco/Conta", 2), ("Conta bancária", 2), ("Conta", None), ("Bancada", None)],
+)
+def test_sugere_a_coluna_de_banco_pelo_cabecalho(titulo, esperado):
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    wb.active.append(["Data", "Histórico", titulo, "Valor"])
+    wb.active.append([datetime(2026, 8, 1), "Venda", "Nubank", 10])
+    buf = io.BytesIO()
+    wb.save(buf)
+    assert ler_planilha(buf.getvalue()).sugestao.banco == esperado
+
+
 def test_aba_inexistente_na_importacao_e_erro():
     with pytest.raises(PlanilhaInvalidaError, match="não tem a aba 3"):
         parse_planilha(controle_xlsx(), ExcelMapeamento(**{**MAPA, "aba": 2}))

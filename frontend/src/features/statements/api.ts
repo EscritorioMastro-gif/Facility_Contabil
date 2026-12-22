@@ -2,6 +2,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { api, apiDownload, saveBlob } from '@/lib/api';
 import { anexarRespostas, type RespostasTravas } from './travas';
 import type {
+  BancoDaMemoria,
   ComplementoModo,
   ExcelMapeamento,
   OrigemModulo,
@@ -24,7 +25,11 @@ export function textoMemoriaReaplicada(m: MemoriaReaplicada | undefined, outrosM
   const meses = m.extratos === 1 ? '1 outro mês aberto' : `${m.extratos} outros meses abertos`;
   return `A memória também pôs a conta em ${lanc} de ${meses} desta empresa na Importação.`;
 }
-export type ImportResult = StatementDetail & { warnings: string[] };
+export type ImportResult = StatementDetail & {
+  warnings: string[];
+  /** planilha com a coluna Banco: um extrato por conta de banco (o 1º é o `statement`) */
+  extratos?: StatementDetail[];
+};
 
 /** Cabeçalho de uma importação nova — o mesmo pro extrato e pra planilha Excel. */
 export type CabecalhoInput = {
@@ -45,6 +50,8 @@ export type CreateStatementInput = CabecalhoInput & {
 export type CreateStatementExcelInput = CabecalhoInput & {
   file: File;
   mapeamento: ExcelMapeamento;
+  /** com a coluna Banco: a conta contábil de cada banco da planilha */
+  contas_banco?: Array<{ nome: string; conta: string }>;
   respostas?: RespostasTravas;
 };
 
@@ -52,7 +59,7 @@ function formCabecalho(input: CabecalhoInput & { file: File }): FormData {
   const fd = new FormData();
   fd.append('file', input.file);
   fd.append('client_id', input.client_id);
-  fd.append('banco_conta_contabil', input.banco_conta_contabil);
+  if (input.banco_conta_contabil.trim()) fd.append('banco_conta_contabil', input.banco_conta_contabil);
   if (input.hist_code_entrada) fd.append('hist_code_entrada', input.hist_code_entrada);
   if (input.hist_code_saida) fd.append('hist_code_saida', input.hist_code_saida);
   if (input.lote_numero != null) fd.append('lote_numero', String(input.lote_numero));
@@ -122,6 +129,8 @@ export type LerPlanilhaResult = {
   planilha: Planilha;
   /** colunas da última importação Excel do cliente (null se nunca teve) */
   mapeamento_anterior: ExcelMapeamento | null;
+  /** contas dos bancos já informadas para o cliente */
+  bancos?: BancoDaMemoria[];
 };
 
 /** Nova importação Excel, etapa 1: lê a aba pra escolher as colunas (não grava nada). */
@@ -144,6 +153,7 @@ export function useCreateStatementExcel() {
     mutationFn: (input: CreateStatementExcelInput) => {
       const fd = formCabecalho(input);
       fd.append('mapeamento', JSON.stringify(input.mapeamento));
+      if (input.contas_banco) fd.append('contas_banco', JSON.stringify(input.contas_banco));
       anexarRespostas(fd, input.respostas);
       return api<ImportResult>('/api/statements/excel', { method: 'POST', body: fd });
     },

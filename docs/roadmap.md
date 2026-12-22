@@ -265,6 +265,10 @@ Nada de adivinhar layout: o operador diz qual coluna é Data, Valor e Histórico
   sugere pelo cabeçalho. Reimportar um extrato desses é bloqueado (a leitura
   automática não sabe as colunas) — trocar a planilha = nova importação Excel.
 - .xlsx, .xlsm e .xls (Excel 97-2003); até 10.000 lançamentos.
+- **Coluna Banco** (2026-12-22, `backend/src/statements/bancos.ts`): opcional; um
+  extrato por conta de banco, todos ou nenhum (as travas de todos são conferidas
+  antes de criar o primeiro). Nome igual sem diferença de acento/maiúsculas.
+  Transferência entre os bancos aparece nos dois extratos — inativar um lado.
 
 ## Onde paramos (2026-09-04)
 

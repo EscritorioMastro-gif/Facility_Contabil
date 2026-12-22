@@ -25,7 +25,8 @@ import { sugerirClassificacoes } from '../classificacoes/memoria.js';
 import { chaveDoItem, classificacoesPeloNome, nomeDaLista } from '../classificacoes/grupo.js';
 import { classificarPeloSistema } from '../classificacoes/sistema.js';
 import { impressaoDoExtrato } from './impressao.js';
-import { conferirTravas, type Conferencia, type PedidoTravas, type QuemEnvia } from './travas.js';
+import { conferirTravas, type Conferencia, type PedidoTravas, type QuemEnvia, type Trava } from './travas.js';
+import { guardarBancos, lerBancos, rotuloDoGrupo, separarPorBanco, type BancoDaMemoria, type ContaDoBanco } from './bancos.js';
 import type { ComplementoModo } from '../dominio/complemento.js';
 
 const upload = multer({
@@ -355,9 +356,16 @@ async function novaImportacao(
     quem: QuemEnvia;
     /** planilha do próprio cliente: não traz CNPJ nem conta (muda só o texto da trava) */
     origem?: 'extrato' | 'planilha';
+    /** nome no Histórico, quando não é o do arquivo (planilha separada por banco) */
+    arquivoNome?: string;
+    /** já passou pelas travas antes de criar (planilha separada por banco) */
+    conferencia?: Conferencia;
+    /** avisa o id assim que o extrato existe, pra quem precisa desfazer */
+    aoCriar?: (statementId: string) => void;
   },
 ) {
   const { escritorioId, file, dto, formato } = p;
+  const arquivoNome = p.arquivoNome ?? file.originalname;
 
   // cliente existe / é do usuário
   const { data: client, error: cErr } = await supabase
@@ -380,7 +388,7 @@ async function novaImportacao(
     .insert({
       owner_id: escritorioId,
       client_id: dto.client_id,
-      arquivo_nome: file.originalname,
+      arquivo_nome: arquivoNome,
       formato,
       banco_conta_contabil: dto.banco_conta_contabil,
       hist_code_entrada: dto.hist_code_entrada,
@@ -394,6 +402,7 @@ async function novaImportacao(
     .single();
   if (sErr) throw mapPgrstError(sErr, 'criar importação');
   const statementId = stmt.id as string;
+  p.aoCriar?.(statementId);
 
   // upload no storage
   const path = `${escritorioId}/${statementId}/${sanitizeName(file.originalname)}`;
@@ -422,16 +431,18 @@ async function novaImportacao(
     throw parseErr ?? badRequest(msg, { warnings: parsed?.warnings ?? [] });
   }
 
-  const conferencia = await descartarSeTravado(supabase, {
-    ownerId: escritorioId,
-    empresa: client as { id: string; razao_social: string; cnpj: string },
-    statementId,
-    parsed,
-    storagePath: upErr ? null : path,
-    quem: p.quem,
-    pedido: dto,
-    origem: p.origem,
-  });
+  const conferencia =
+    p.conferencia ??
+    (await descartarSeTravado(supabase, {
+      ownerId: escritorioId,
+      empresa: client as { id: string; razao_social: string; cnpj: string },
+      statementId,
+      parsed,
+      storagePath: upErr ? null : path,
+      quem: p.quem,
+      pedido: dto,
+      origem: p.origem,
+    }));
 
   const { statement, transactions } = await gravarLancamentos(supabase, {
     ownerId: escritorioId,
@@ -441,7 +452,7 @@ async function novaImportacao(
     histSaida: dto.hist_code_saida,
     saldoInicial,
     parsed,
-    arquivoNome: file.originalname,
+    arquivoNome,
     formato,
     storagePath: upErr ? null : path,
     statusFinal: 'revisao',
@@ -449,6 +460,142 @@ async function novaImportacao(
   });
 
   return { statement, transactions, warnings: parsed.warnings };
+}
+
+/** Extrato que ainda não existe: as travas comparam com todos os outros. */
+const NENHUM_EXTRATO = '00000000-0000-0000-0000-000000000000';
+
+/**
+ * Planilha com a coluna Banco: lê uma vez, separa os lançamentos pela conta de
+ * cada banco e cria um extrato por conta — ou todos, ou nenhum. As travas de
+ * todos os bancos são conferidas ANTES de criar o primeiro: senão, parar no 2º
+ * banco deixaria o 1º gravado e o reenvio cairia na trava de duplicado.
+ */
+async function importarPorBanco(
+  supabase: SupabaseClient,
+  p: {
+    escritorioId: string;
+    file: Express.Multer.File;
+    dto: Omit<CreateStatement, 'pdf_password' | 'banco_conta_contabil'>;
+    mapeamento: ExcelMapeamento;
+    contas: ContaDoBanco[];
+    formato: string;
+    quem: QuemEnvia;
+  },
+) {
+  const { data: client, error } = await supabase
+    .from('clients')
+    .select('id, razao_social, cnpj')
+    .eq('id', p.dto.client_id)
+    .maybeSingle();
+  if (error) throw mapPgrstError(error, 'validar cliente');
+  if (!client) throw notFound('Cliente não encontrado');
+
+  const parsed = await callParserExcel(arquivo(p.file), p.mapeamento);
+  const recusa = motivoRecusa(null, parsed);
+  if (recusa) throw badRequest(recusa, { warnings: parsed.warnings });
+  const grupos = separarPorBanco(parsed.transactions, p.contas);
+  const doGrupo = (g: (typeof grupos)[number]): ParseResult => ({ ...parsed, transactions: g.transactions });
+
+  const conferencias: Conferencia[] = [];
+  const travas: Trava[] = [];
+  for (const g of grupos) {
+    try {
+      conferencias.push(
+        await conferirTravas(supabase, {
+          ownerId: p.escritorioId,
+          empresa: client as { id: string; razao_social: string; cnpj: string },
+          parsed: doGrupo(g),
+          excetoId: NENHUM_EXTRATO,
+          quem: p.quem,
+          pedido: p.dto,
+          origem: 'planilha',
+        }),
+      );
+    } catch (err) {
+      const d = err instanceof HttpError ? (err.details as { code?: string; travas?: Trava[] } | undefined) : undefined;
+      if (d?.code === 'conferir_extrato' && d.travas) {
+        juntarTravas(travas, d.travas, rotuloDoGrupo(g));
+        continue;
+      }
+      if (err instanceof HttpError && d?.code === 'extrato_duplicado') {
+        throw new HttpError(err.status, `${rotuloDoGrupo(g)}: ${err.message}`, err.details);
+      }
+      throw err;
+    }
+  }
+  if (travas.length) {
+    throw new HttpError(409, travas.map((t) => t.mensagem).join(' '), { code: 'conferir_extrato', travas });
+  }
+
+  const criados: string[] = [];
+  const extratos: Array<Awaited<ReturnType<typeof novaImportacao>>> = [];
+  try {
+    for (const [i, g] of grupos.entries()) {
+      extratos.push(
+        await novaImportacao(supabase, {
+          escritorioId: p.escritorioId,
+          file: p.file,
+          dto: { ...p.dto, banco_conta_contabil: g.conta },
+          formato: p.formato,
+          ler: async () => doGrupo(g),
+          extras: { excel_mapeamento: { ...p.mapeamento, bancos: g.nomes } },
+          quem: p.quem,
+          origem: 'planilha',
+          // o banco na frente: a extensão do arquivo continua no fim (nome na pasta da Conferência)
+          arquivoNome: `${rotuloDoGrupo(g)} — ${p.file.originalname}`,
+          conferencia: conferencias[i],
+          aoCriar: (id) => criados.push(id),
+        }),
+      );
+    }
+  } catch (err) {
+    await desfazerImportacoes(supabase, criados);
+    throw err;
+  }
+
+  const warnings = [...parsed.warnings];
+  try {
+    await guardarBancos(supabase, { ownerId: p.escritorioId, clientId: p.dto.client_id, bancos: p.contas });
+  } catch (err) {
+    logger.warn({ err }, 'falha ao guardar as contas dos bancos (a importação foi feita)');
+    warnings.push('Não consegui guardar as contas dos bancos na memória — na próxima planilha elas terão de ser informadas de novo.');
+  }
+  const primeiro = extratos[0]!;
+  return { ...primeiro, warnings, extratos: extratos.map((e) => ({ statement: e.statement, transactions: e.transactions })) };
+}
+
+/** Uma trava de cada tipo pra tela: a empresa se confirma uma vez só; as sobreposições se somam. */
+function juntarTravas(todas: Trava[], novas: Trava[], banco: string) {
+  for (const t of novas) {
+    const ja = todas.find((x) => x.tipo === t.tipo);
+    if (t.tipo !== 'sobreposto') {
+      if (!ja) todas.push(t);
+      continue;
+    }
+    const mensagem = `${banco}: ${t.mensagem}`;
+    if (ja?.tipo === 'sobreposto') {
+      ja.mensagem += ` ${mensagem}`;
+      ja.iguais += t.iguais;
+      ja.total += t.total;
+      for (const e of t.extratos) if (!ja.extratos.some((x) => x.id === e.id)) ja.extratos.push(e);
+    } else {
+      todas.push({ ...t, mensagem, extratos: [...t.extratos] });
+    }
+  }
+}
+
+/** Um banco falhou no meio: apaga os extratos desta importação (e os arquivos deles). */
+async function desfazerImportacoes(supabase: SupabaseClient, ids: string[]) {
+  if (!ids.length) return;
+  const { data } = await supabase.from('statements').select('storage_path').in('id', ids);
+  const paths = ((data ?? []) as Array<{ storage_path: string | null }>).map((s) => s.storage_path).filter((s) => !!s);
+  if (paths.length) {
+    const { error } = await supabase.storage.from(BUCKET).remove(paths as string[]);
+    if (error) logger.warn({ error }, 'falha ao apagar os arquivos da importação desfeita');
+  }
+  const { error } = await supabase.from('statements').delete().in('id', ids);
+  if (error) logger.error({ error, ids }, 'falha ao desfazer a importação por banco');
 }
 
 /** O arquivo do upload no formato que o parserClient espera. */
@@ -519,10 +666,19 @@ statementsRouter.post('/excel/planilha', upload.single('file'), async (req, res,
     }
 
     const anterior = dto.client_id ? await mapeamentoAnterior(db(req), dto.client_id) : null;
+    // contas dos bancos já informadas: só pré-preenchem, a tela abre mesmo sem elas
+    let bancos: BancoDaMemoria[] = [];
+    if (dto.client_id) {
+      try {
+        bancos = await lerBancos(db(req), dto.client_id);
+      } catch (err) {
+        logger.warn({ err }, 'falha ao ler as contas dos bancos do cliente (segue sem)');
+      }
+    }
     // sem aba escolhida: a da última importação do cliente (o parser volta pra
     // aba ativa se essa não existir na planilha nova)
     const planilha = await lerPlanilha(arquivo(req.file), dto.aba ?? anterior?.aba);
-    res.json({ planilha, mapeamento_anterior: anterior });
+    res.json({ planilha, mapeamento_anterior: anterior, bancos });
   } catch (err) {
     next(err);
   }
@@ -537,10 +693,24 @@ statementsRouter.post('/excel', upload.single('file'), async (req, res, next) =>
     if (!formato) throw badRequest('Envie uma planilha Excel (.xls ou .xlsx)');
 
     const file = req.file;
+    const { contas_banco, mapeamento, ...cabecalho } = dto;
+    if (mapeamento.banco != null) {
+      const porBanco = await importarPorBanco(db(req), {
+        escritorioId: escritorioDe(req),
+        file,
+        dto: cabecalho,
+        mapeamento,
+        contas: contas_banco ?? [],
+        formato,
+        quem: quemEnvia(req, 'escritorio'),
+      });
+      res.status(201).json(porBanco);
+      return;
+    }
     const out = await novaImportacao(db(req), {
       escritorioId: escritorioDe(req),
       file,
-      dto,
+      dto: { ...cabecalho, banco_conta_contabil: dto.banco_conta_contabil! },
       formato,
       ler: () => callParserExcel(arquivo(file), dto.mapeamento),
       extras: { excel_mapeamento: dto.mapeamento },
@@ -1045,6 +1215,17 @@ statementsRouter.patch('/:id', async (req, res, next) => {
     }
     const patch: Record<string, unknown> = { ...dto };
 
+    // conta do banco de antes: se a correção for num extrato da coluna Banco, a memória acompanha
+    let contaAntes: string | null | undefined;
+    if (dto.banco_conta_contabil !== undefined) {
+      const { data: antes } = await supabase
+        .from('statements')
+        .select('banco_conta_contabil')
+        .eq('id', req.params.id)
+        .maybeSingle();
+      contaAntes = (antes as { banco_conta_contabil?: string | null } | null)?.banco_conta_contabil;
+    }
+
     // Mexeu no saldo inicial → recalcula o saldo final (base do próximo extrato).
     if (dto.saldo_inicial !== undefined) {
       const txns = await lerTodas(
@@ -1068,6 +1249,19 @@ statementsRouter.patch('/:id', async (req, res, next) => {
       .maybeSingle();
     if (error) throw mapPgrstError(error, 'atualizar importação');
     if (!data) throw notFound('Importação não encontrada');
+
+    const nomes = (data.excel_mapeamento as { bancos?: string[] } | null | undefined)?.bancos;
+    if (dto.banco_conta_contabil && dto.banco_conta_contabil !== contaAntes && nomes?.length) {
+      try {
+        await guardarBancos(supabase, {
+          ownerId: escritorioDe(req),
+          clientId: data.client_id,
+          bancos: nomes.map((nome) => ({ nome, conta: dto.banco_conta_contabil! })),
+        });
+      } catch (err) {
+        logger.warn({ err }, 'falha ao atualizar a conta do banco na memória (segue mesmo assim)');
+      }
+    }
 
     // puxado do Classificações para a Importação: a memória que nasceu depois
     // de o extrato entrar vem agora (pedido de 2026-12-16)

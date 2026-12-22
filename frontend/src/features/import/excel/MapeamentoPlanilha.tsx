@@ -123,6 +123,7 @@ export function MapeamentoPlanilha({
                       <option value="valor">Valor</option>
                       <option value="historico">Histórico</option>
                       <option value="classificacao">Classificação</option>
+                      <option value="banco">Banco</option>
                     </select>
                   </th>
                 );

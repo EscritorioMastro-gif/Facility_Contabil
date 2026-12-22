@@ -14,9 +14,13 @@ import { useClassificacoes } from '@/features/classificacao/api';
 import { useCabecalhoImportacao } from '../useCabecalhoImportacao';
 import { CamposCabecalho, NotaContaBanco } from '../CamposCabecalho';
 import { ResultadoImportacao } from '../ResultadoImportacao';
+import { ContasDosBancos } from './ContasDosBancos';
+import { ResultadoPorBanco } from './ResultadoPorBanco';
 import { MapeamentoPlanilha } from './MapeamentoPlanilha';
 import {
+  MAX_BANCOS,
   SEM_COLUNAS,
+  bancosDaImportacao,
   chaveDaClassificacao,
   classificacoesDaImportacao,
   colunasIniciais,
@@ -46,8 +50,9 @@ function mensagem(err: unknown): string | null {
  * importação de extrato (PDF/OFX/CSV): aqui nada é adivinhado, o operador diz
  * qual coluna é Data, Valor e Histórico — e, se a planilha tiver, a
  * Classificação de cada lançamento (vai pra coluna Classificação da Revisão;
- * nome que não está na lista própria do cliente entra nela). Depois segue o
- * fluxo normal (Revisão).
+ * nome que não está na lista própria do cliente entra nela). Com a coluna Banco,
+ * o operador informa a conta contábil de cada banco (fica na memória do cliente)
+ * e cada banco vira um extrato. Depois segue o fluxo normal (Revisão).
  */
 export function ExcelImportPage() {
   const cab = useCabecalhoImportacao();
@@ -57,15 +62,30 @@ export function ExcelImportPage() {
   const [etapa, setEtapa] = useState<'dados' | 'colunas'>('dados');
   const [file, setFile] = useState<File | null>(null);
   const [lida, setLida] = useState<{ file: File; planilha: Planilha } | null>(null);
+  /** o cliente das colunas e contas em tela: trocou de cliente, lê de novo */
+  const [clienteLido, setClienteLido] = useState('');
   const [colunas, setColunas] = useState<Colunas>(SEM_COLUNAS);
   const [origemColunas, setOrigemColunas] = useState<'anterior' | 'cabecalho' | null>(null);
   const [invertidas, setInvertidas] = useState<ReadonlySet<number>>(new Set());
   const [result, setResult] = useState<ImportResult | null>(null);
+  /** conta contábil por banco (chave do banco → conta); começa pela memória do cliente */
+  const [contas, setContas] = useState<Record<string, string>>({});
+  const [daMemoria, setDaMemoria] = useState<Record<string, string>>({});
 
   const planilha = lida?.planilha ?? null;
   const linhas = useMemo(() => (planilha ? lerLinhas(planilha, colunas) : []), [planilha, colunas]);
   const resumo = useMemo(() => resumir(linhas, invertidas), [linhas, invertidas]);
   const mapeamento = planilha ? mapeamentoFinal(planilha.aba, colunas, linhas, invertidas) : null;
+
+  // coluna Banco: cada um precisa da conta contábil dele
+  const bancos = useMemo(
+    () => (colunas.banco == null ? null : bancosDaImportacao(linhas, invertidas)),
+    [colunas.banco, linhas, invertidas],
+  );
+  // um banco só e ainda sem conta na memória: vale a conta do cabeçalho, que vem do cadastro do cliente
+  const contaPadrao = bancos?.length === 1 ? cab.contaBanco.replace(/\D/g, '') : '';
+  const contaDe = (chave: string) => contas[chave] ?? contaPadrao;
+  const semConta = (bancos ?? []).filter((b) => !contaDe(b.chave));
 
   // coluna Classificação: quais nomes ainda não estão na lista do cliente (entram nela ao importar)
   const { data: listaDoCliente } = useClassificacoes(cab.clientId || undefined);
@@ -79,11 +99,14 @@ export function ExcelImportPage() {
     return classificacoes.filter((c) => !existentes.has(c.chave));
   }, [listaDoCliente, classificacoes]);
 
+  const bancosDemais = !!bancos && bancos.length > MAX_BANCOS;
+  const contasProntas = bancos ? !semConta.length && !bancosDemais : !!cab.contaBanco.trim();
+
   function escolherColunas(e: React.FormEvent) {
     e.preventDefault();
-    if (!cab.completo || !file) return;
+    if (!cab.clientId || !file) return;
     // voltou só pra mexer no cabeçalho: a planilha já está lida, não perde as colunas
-    if (lida?.file === file) {
+    if (lida?.file === file && clienteLido === cab.clientId) {
       setEtapa('colunas');
       return;
     }
@@ -93,9 +116,13 @@ export function ExcelImportPage() {
         onSuccess: (r) => {
           const ini = colunasIniciais(r.planilha, r.mapeamento_anterior);
           setLida({ file, planilha: r.planilha });
+          setClienteLido(cab.clientId);
           setColunas(ini.colunas);
           setOrigemColunas(ini.origem);
           setInvertidas(new Set());
+          const memoria = Object.fromEntries((r.bancos ?? []).map((b) => [b.chave, b.conta_contabil]));
+          setDaMemoria(memoria);
+          setContas(memoria);
           createMut.reset();
           setEtapa('colunas');
         },
@@ -141,8 +168,9 @@ export function ExcelImportPage() {
   }
 
   function importar(respostas?: RespostasTravas) {
-    if (!lida || !mapeamento || !resumo.lancamentos) return;
-    createMut.mutate({ ...cab.dados, file: lida.file, mapeamento, respostas }, { onSuccess: (r) => setResult(r) });
+    if (!lida || !mapeamento || !resumo.lancamentos || !contasProntas) return;
+    const contas_banco = bancos?.map((b) => ({ nome: b.nome, conta: contaDe(b.chave) }));
+    createMut.mutate({ ...cab.dados, file: lida.file, mapeamento, contas_banco, respostas }, { onSuccess: (r) => setResult(r) });
   }
 
   function recomecar() {
@@ -152,11 +180,16 @@ export function ExcelImportPage() {
     setColunas(SEM_COLUNAS);
     setOrigemColunas(null);
     setInvertidas(new Set());
+    setContas({});
+    setDaMemoria({});
     setEtapa('dados');
     lerMut.reset();
     createMut.reset();
   }
 
+  if (result?.extratos && result.extratos.length > 1) {
+    return <ResultadoPorBanco extratos={result.extratos} avisos={result.warnings} onNova={recomecar} />;
+  }
   if (result) {
     return (
       <ResultadoImportacao
@@ -174,7 +207,7 @@ export function ExcelImportPage() {
       colunas.valor == null && 'Valor',
       !colunas.historico.length && 'Histórico',
     ].filter((x): x is string => !!x);
-    const podeImportar = !!mapeamento && resumo.lancamentos > 0 && !createMut.isPending && !lerMut.isPending;
+    const podeImportar = !!mapeamento && resumo.lancamentos > 0 && contasProntas && !createMut.isPending && !lerMut.isPending;
     const erro = mensagem(createMut.error) ?? mensagem(lerMut.error);
 
     return (
@@ -238,6 +271,10 @@ export function ExcelImportPage() {
             <b>Classificação</b> (opcional): o texto dela aparece na coluna Classificação da Revisão, e
             o nome que ainda não está na lista do cliente entra nela.
           </p>
+          <p>
+            Se a planilha tiver mais de um banco, marque a coluna como <b>Banco</b> (opcional): você informa a conta
+            contábil de cada um, ela fica guardada para as próximas planilhas do cliente, e cada banco vira uma revisão.
+          </p>
           {origemColunas === 'anterior' && (
             <p className="alert alert-success">
               Colunas da última importação Excel deste cliente — confira se a planilha continua do
@@ -262,6 +299,29 @@ export function ExcelImportPage() {
                 }
           }
         />
+
+        {!falta.length && !bancos && !cab.contaBanco.trim() && (
+          <p className="alert alert-warn">
+            Falta a conta do banco: clique em <b>Voltar</b> para informar, ou marque a coluna <b>Banco</b> da planilha.
+          </p>
+        )}
+        {!falta.length && bancos && bancosDemais && (
+          <p className="alert alert-warn">
+            A coluna {letraColuna(colunas.banco!)} tem {bancos.length} nomes diferentes (o limite é {MAX_BANCOS} bancos)
+            — confira se ela é mesmo a do banco.
+          </p>
+        )}
+        {!falta.length && bancos && bancos.length > 0 && !bancosDemais && (
+          <ContasDosBancos
+            coluna={letraColuna(colunas.banco!)}
+            bancos={bancos}
+            contaDe={contaDe}
+            contaPadrao={contaPadrao}
+            daMemoria={daMemoria}
+            faltam={semConta.length}
+            onConta={(chave, conta) => setContas((c) => ({ ...c, [chave]: conta }))}
+          />
+        )}
 
         {planilha.truncado && (
           <p className="alert alert-warn">
@@ -310,7 +370,7 @@ export function ExcelImportPage() {
       <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_19rem]">
         <form onSubmit={escolherColunas} className="card animate-fade-up space-y-7 p-6 sm:p-7">
           <Secao numero={1} titulo="Cliente e parâmetros do Domínio">
-            <CamposCabecalho cab={cab} />
+            <CamposCabecalho cab={cab} contaOpcional />
           </Secao>
 
           <div className="divider" />
@@ -331,7 +391,7 @@ export function ExcelImportPage() {
             <button
               type="submit"
               className="btn-primary sm:min-w-[12rem]"
-              disabled={!cab.completo || !file || lerMut.isPending}
+              disabled={!cab.clientId || !file || lerMut.isPending}
             >
               {lerMut.isPending && <Spinner />}
               {lerMut.isPending ? 'Lendo a planilha…' : 'Escolher as colunas'}
@@ -345,8 +405,9 @@ export function ExcelImportPage() {
           <PassoAjuda n={2}>
             Diga qual coluna é a <b>data</b>, o <b>valor</b> e o <b>histórico</b>. Valor negativo vira saída; positivo vira
             entrada. Se a planilha tiver a categoria de cada lançamento, marque também a <b>classificação</b>.
+            Se tiver mais de um banco, marque o <b>banco</b> e informe a conta de cada um.
           </PassoAjuda>
-          <PassoAjuda n={3}>A escolha de colunas volta pronta na próxima planilha do mesmo cliente.</PassoAjuda>
+          <PassoAjuda n={3}>A escolha de colunas e a conta de cada banco voltam prontas na próxima planilha do mesmo cliente.</PassoAjuda>
           <NotaContaBanco cab={cab} />
         </Ajuda>
       </div>

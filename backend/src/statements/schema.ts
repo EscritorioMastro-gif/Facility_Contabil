@@ -43,16 +43,13 @@ export const excelMapeamentoSchema = z
     excluir: z.array(z.number().int().min(1)).max(20_000).default([]),
     /** coluna com a classificação de cada lançamento (opcional) — vira a classificação na Revisão */
     classificacao: coluna.nullable().optional(),
+    /** coluna com o banco de cada lançamento (opcional) — cada banco vira um extrato (bancos.ts) */
+    banco: coluna.nullable().optional(),
   })
-  .refine(
-    (m) =>
-      m.data !== m.valor &&
-      !m.historico.includes(m.data) &&
-      !m.historico.includes(m.valor) &&
-      (m.classificacao == null ||
-        (m.classificacao !== m.data && m.classificacao !== m.valor && !m.historico.includes(m.classificacao))),
-    'cada coluna só pode ter uma função (Data, Valor, Histórico ou Classificação)',
-  );
+  .refine((m) => {
+    const cols = [m.data, m.valor, ...new Set(m.historico), m.classificacao, m.banco].filter((c) => c != null);
+    return new Set(cols).size === cols.length;
+  }, 'cada coluna só pode ter uma função (Data, Valor, Histórico, Classificação ou Banco)');
 
 export type ExcelMapeamento = z.infer<typeof excelMapeamentoSchema>;
 
@@ -72,10 +69,19 @@ export const lerPlanilhaSchema = z.object({
   aba: z.coerce.number().int().min(0).max(255).optional(),
 });
 
-/** POST /api/statements/excel — mesmo cabeçalho da importação + as colunas escolhidas. */
-export const createStatementExcelSchema = createStatementSchema.omit({ pdf_password: true }).extend({
-  mapeamento: json.pipe(excelMapeamentoSchema),
-});
+/** POST /api/statements/excel — mesmo cabeçalho da importação + as colunas escolhidas.
+ *  Com a coluna Banco, a conta vem por banco (`contas_banco`) e não no cabeçalho. */
+export const createStatementExcelSchema = createStatementSchema
+  .omit({ pdf_password: true })
+  .extend({
+    banco_conta_contabil: conta.optional(),
+    mapeamento: json.pipe(excelMapeamentoSchema),
+    contas_banco: json.pipe(z.array(z.object({ nome: z.string().max(1000), conta })).max(100)).optional(),
+  })
+  .refine((d) => d.mapeamento.banco != null || !!d.banco_conta_contabil, {
+    message: 'conta contábil obrigatória',
+    path: ['banco_conta_contabil'],
+  });
 
 /** POST /api/statements/classificar — só o essencial; conta do banco e hist
  *  ficam pra quando o extrato for "puxado" pro módulo Importação. */

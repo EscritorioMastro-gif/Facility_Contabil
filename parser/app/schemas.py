@@ -19,6 +19,10 @@ class NormalizedTransaction(BaseModel):
         description="Nova importação Excel: o texto da coluna marcada como Classificação (vira a "
         "classificação do lançamento na Revisão)",
     )
+    banco: str | None = Field(
+        default=None,
+        description="Nova importação Excel: o texto da coluna marcada como Banco (cada banco vira um extrato)",
+    )
 
 
 class ParseResult(BaseModel):
@@ -76,6 +80,7 @@ class PlanilhaSugestao(BaseModel):
     valor: int | None = None
     historico: list[int] = Field(default_factory=list)
     classificacao: int | None = None
+    banco: int | None = None
 
 
 class PlanilhaResult(BaseModel):
@@ -103,4 +108,7 @@ class ExcelMapeamento(BaseModel):
     )
     classificacao: int | None = Field(
         default=None, ge=0, description="Coluna com a classificação de cada lançamento (opcional)"
+    )
+    banco: int | None = Field(
+        default=None, ge=0, description="Coluna com o banco de cada lançamento (opcional)"
     )
