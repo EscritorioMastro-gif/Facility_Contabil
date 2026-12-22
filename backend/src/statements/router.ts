@@ -20,6 +20,7 @@ import {
 import { callParser, callParserExcel, lerPlanilha, type ParseResult } from './parserClient.js';
 import { classify, memoryKey, type Rule } from '../rules/match.js';
 import { lerMemorias, reaplicarMemoria, type MemoriaReaplicada } from '../rules/reaplicar.js';
+import { contasPorClassificacao, type ContaPelaClassificacao } from '../rules/porClassificacao.js';
 import { gerarArquivoDominio } from './gerarArquivo.js';
 import { sugerirClassificacoes } from '../classificacoes/memoria.js';
 import { chaveDoItem, classificacoesPeloNome, nomeDaLista } from '../classificacoes/grupo.js';
@@ -261,14 +262,28 @@ export async function gravarLancamentos(
     }
   }
 
+  // planilha com a coluna Classificação: a conta é a da classificação; a memória
+  // pela descrição só entra quando a classificação ainda não tem conta
+  let contasDaClasse = new Map<string, ContaPelaClassificacao>();
+  if (daPlanilha.size) {
+    try {
+      contasDaClasse = await contasPorClassificacao(supabase, { clientId: p.clientId, exceto: p.statementId });
+    } catch (err) {
+      logger.warn({ err }, 'falha ao ler as contas das classificações (segue só com a memória)');
+    }
+  }
+
   const rows = p.parsed.transactions.map((t, i) => {
-    const m = classify(rules, { direction: t.direction, description: t.description });
+    const daMemoria = classify(rules, { direction: t.direction, description: t.description });
     const escrita = t.classificacao
       ? daPlanilha.get(chaveDoItem({ direction: t.direction, nome: nomeDaLista(t.classificacao) }))
       : undefined;
     const s = escrita
       ? { classificacao_id: escrita, origem: null }
       : sugestao({ direction: t.direction, descricao: t.description });
+    const daClasse = escrita ? contasDaClasse.get(escrita) : undefined;
+    // o histórico e o complemento da memória são da conta dela: outra conta, não valem
+    const m = daClasse && daMemoria?.rule.conta_contabil !== daClasse.conta ? null : daMemoria;
     const histPadrao = t.direction === 'entrada' ? p.histEntrada : p.histSaida;
     return {
       owner_id: p.ownerId,
@@ -278,12 +293,13 @@ export async function gravarLancamentos(
       descricao_raw: t.description,
       valor: (t.amount_cents / 100).toFixed(2),
       direction: t.direction,
-      conta_contabil: m?.rule.conta_contabil ?? null,
+      conta_contabil: daClasse?.conta ?? m?.rule.conta_contabil ?? null,
       hist_code: m?.rule.hist_code ?? histPadrao,
       hist_complemento: m?.rule.hist_complemento_template ?? '',
       cod_complemento_hist: '0',
       regra_id: m?.rule.id ?? null,
-      origem_preenchimento: m?.origem ?? 'vazio',
+      origem_preenchimento: daClasse ? 'historico' : (m?.origem ?? 'vazio'),
+      origem_detalhe: daClasse?.detalhe ?? null,
       classificacao_id: s?.classificacao_id ?? null,
       classificacao_origem: s?.origem ?? null,
       raw: t.raw ?? {},

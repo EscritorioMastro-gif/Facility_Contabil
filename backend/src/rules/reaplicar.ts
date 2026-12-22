@@ -16,10 +16,14 @@
  * classificação vai para uma conta só: se a memória daria contas diferentes
  * para lançamentos da mesma classificação, eles ficam em branco para o
  * escritório escolher.
+ *
+ * Planilha Excel com a coluna Classificação: a conta da classificação vem antes
+ * da memória pela descrição (porClassificacao.ts, pedido de 2026-12-22).
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { emLotes, lerTodas, mapPgrstError } from '../lib/pgrst.js';
 import { classify, type Origem, type Rule } from './match.js';
+import { contasPorClassificacao, type ContaPelaClassificacao } from './porClassificacao.js';
 
 const COLS_REGRA =
   'id, direction, match_type, pattern, conta_contabil, hist_code, hist_complemento_template, prioridade, hits, last_used_at';
@@ -52,8 +56,9 @@ export type ContaDaMemoria = {
   conta_contabil: string;
   hist_code: string | null;
   hist_complemento: string;
-  regra_id: string;
-  origem_preenchimento: Origem;
+  regra_id: string | null;
+  origem_preenchimento: Origem | 'historico';
+  origem_detalhe: string | null;
 };
 
 const txt = (v: unknown) => String(v ?? '').trim();
@@ -66,24 +71,48 @@ const txt = (v: unknown) => String(v ?? '').trim();
 export function contasDaMemoria(
   rules: Rule[],
   linhas: LinhaParaMemoria[],
-  { aceitaConferir = true }: { aceitaConferir?: boolean } = {},
+  {
+    aceitaConferir = true,
+    porClassificacao,
+  }: { aceitaConferir?: boolean; porClassificacao?: Map<string, ContaPelaClassificacao> } = {},
 ): ContaDaMemoria[] {
   const ativas = linhas.filter((l) => !l.ignorado);
-  const achou = new Map<string, { rule: Rule; origem: Origem }>();
+  const achou = new Map<string, Omit<ContaDaMemoria, 'id'>>();
   for (const l of ativas) {
     // só o que ninguém mexeu; transferência entre contas é o sistema que resolve
     if (l.origem_preenchimento !== 'vazio' || txt(l.conta_contabil) || l.transferencia_par_id) continue;
     const m = classify(rules, { direction: l.direction, description: l.descricao_raw ?? '' });
+    const daClasse = l.classificacao_id ? porClassificacao?.get(l.classificacao_id) : undefined;
+    if (daClasse) {
+      // o histórico e o complemento da memória só valem se forem dessa mesma conta
+      const mesma = m && txt(m.rule.conta_contabil) === daClasse.conta ? m.rule : null;
+      achou.set(l.id, {
+        conta_contabil: daClasse.conta,
+        hist_code: txt(mesma?.hist_code) || l.hist_code,
+        hist_complemento: mesma?.hist_complemento_template ?? l.hist_complemento ?? '',
+        regra_id: mesma?.id ?? null,
+        origem_preenchimento: 'historico',
+        origem_detalhe: daClasse.detalhe,
+      });
+      continue;
+    }
     if (!m || !txt(m.rule.conta_contabil)) continue;
     if (m.origem === 'conferir' && !aceitaConferir) continue;
-    achou.set(l.id, m);
+    achou.set(l.id, {
+      conta_contabil: txt(m.rule.conta_contabil),
+      hist_code: txt(m.rule.hist_code) || l.hist_code,
+      hist_complemento: m.rule.hist_complemento_template ?? l.hist_complemento ?? '',
+      regra_id: m.rule.id,
+      origem_preenchimento: m.origem,
+      origem_detalhe: null,
+    });
   }
 
   // uma classificação, uma conta: as que já estão no extrato + as da memória
   const contasDaClassificacao = new Map<string, Set<string>>();
   for (const l of ativas) {
     if (!l.classificacao_id) continue;
-    const conta = achou.has(l.id) ? txt(achou.get(l.id)!.rule.conta_contabil) : txt(l.conta_contabil);
+    const conta = achou.has(l.id) ? achou.get(l.id)!.conta_contabil : txt(l.conta_contabil);
     if (!conta) continue;
     const s = contasDaClassificacao.get(l.classificacao_id) ?? new Set<string>();
     s.add(conta);
@@ -94,16 +123,7 @@ export function contasDaMemoria(
     const m = achou.get(l.id);
     if (!m) return [];
     if (l.classificacao_id && (contasDaClassificacao.get(l.classificacao_id)?.size ?? 0) > 1) return [];
-    return [
-      {
-        id: l.id,
-        conta_contabil: txt(m.rule.conta_contabil),
-        hist_code: txt(m.rule.hist_code) || l.hist_code,
-        hist_complemento: m.rule.hist_complemento_template ?? l.hist_complemento ?? '',
-        regra_id: m.rule.id,
-        origem_preenchimento: m.origem,
-      },
-    ];
+    return [{ id: l.id, ...m }];
   });
 }
 
@@ -124,18 +144,20 @@ export async function reaplicarMemoria(
   p: { clientId: string; extratos?: string[]; exceto?: string },
 ): Promise<MemoriaReaplicada> {
   const nada = { extratos: 0, lancamentos: 0 };
-  let alvos: Array<{ id: string; auto_motivo: string | null }>;
+  type Alvo = { id: string; auto_motivo: string | null; excel_mapeamento?: { classificacao?: number | null } | null };
+  let alvos: Alvo[];
   {
-    let q = supabase.from('statements').select('id, auto_motivo').eq('client_id', p.clientId).eq('status', 'revisao');
+    let q = supabase.from('statements').select('id, auto_motivo, excel_mapeamento').eq('client_id', p.clientId).eq('status', 'revisao');
     if (p.extratos) q = q.in('id', p.extratos);
     const { data, error } = await q;
     if (error) throw mapPgrstError(error, 'ler os extratos abertos do cliente');
-    alvos = ((data ?? []) as Array<{ id: string; auto_motivo: string | null }>).filter((s) => s.id !== p.exceto);
+    alvos = ((data ?? []) as Alvo[]).filter((s) => s.id !== p.exceto);
   }
   if (!alvos.length) return nada;
 
   const rules = await lerMemorias(supabase, p.clientId);
-  if (!rules.length) return nada;
+  const comClassificacao = (a: Alvo) => a.excel_mapeamento?.classificacao != null;
+  if (!rules.length && !alvos.some(comClassificacao)) return nada;
 
   const feito = { ...nada };
   for (const alvo of alvos) {
@@ -144,7 +166,10 @@ export async function reaplicarMemoria(
       'ler os lançamentos',
     );
     // o puxado sozinho pode sair sozinho depois: lá só entra a conta certa da memória
-    const contas = contasDaMemoria(rules, linhas, { aceitaConferir: !alvo.auto_motivo });
+    const porClassificacao = comClassificacao(alvo)
+      ? await contasPorClassificacao(supabase, { clientId: p.clientId, exceto: alvo.id })
+      : undefined;
+    const contas = contasDaMemoria(rules, linhas, { aceitaConferir: !alvo.auto_motivo, porClassificacao });
     if (!contas.length) continue;
 
     // os lançamentos com a mesma conta/histórico vão num pedido só
@@ -161,7 +186,7 @@ export async function reaplicarMemoria(
       for (const lote of emLotes(ids, 150)) {
         const { data, error } = await supabase
           .from('transactions')
-          .update({ ...payload, origem_detalhe: null, updated_at: agora })
+          .update({ ...payload, updated_at: agora })
           .eq('statement_id', alvo.id)
           .eq('origem_preenchimento', 'vazio') // alguém pôs a conta nesse meio-tempo → fica a dele
           .in('id', lote)

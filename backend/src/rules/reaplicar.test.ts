@@ -34,7 +34,7 @@ describe('contasDaMemoria — o que a memória põe no mês que já estava abert
   it('descrição igual (espaços e maiúsculas à parte) ganha a conta e o histórico da memória', () => {
     const r = contasDaMemoria([regra('r1', 'PIX ENVIADO FORNECEDOR FICTICIO', '362')], [linha('t1', ' pix  enviado fornecedor ficticio ')]);
     expect(r).toEqual([
-      { id: 't1', conta_contabil: '362', hist_code: '5', hist_complemento: '', regra_id: 'r1', origem_preenchimento: 'memoria' },
+      { id: 't1', conta_contabil: '362', hist_code: '5', hist_complemento: '', regra_id: 'r1', origem_preenchimento: 'memoria', origem_detalhe: null },
     ]);
   });
 

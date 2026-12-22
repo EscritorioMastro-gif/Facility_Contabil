@@ -64,6 +64,9 @@ progresso, barra de ações) e os estilos base em `frontend/src/index.css`.
    (`cliente_bancos`, migration `0046`) e volta preenchida no mês seguinte;
    corrigir a conta do banco na Revisão corrige a memória. Cada conta de banco
    vira um extrato, com a sua revisão e o seu arquivo do Domínio.
+   Planilha com a coluna **Classificação**: a conta contábil vem da
+   **classificação** (a que ela usou no último mês da empresa); a memória pela
+   descrição só entra quando a classificação ainda não tem conta.
 2. **Revisa** — por linha: conta contábil da contrapartida, código de histórico e
    complemento (texto livre). Ações em massa por entrada/saída, e dá pra **inativar**
    lançamentos que não devem ir pro arquivo. Ao salvar, cada classificação vira
