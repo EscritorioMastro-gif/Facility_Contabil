@@ -357,11 +357,13 @@ export function RevisaoPage() {
   /**
    * Vários passos de uma vez (ex.: o lote + o resto da classificação que trocou de conta), com um "desfazer"
    * só. `antesFixo`: o valor de antes de uma linha que a tela já mudou (a conta digitada na linha).
+   * `aoSairDoCampo`: o aviso espera o clique que tirou o foco terminar — ele abre em cima do botão Salvar.
    */
   function emPassos(
     passos: { linhas: Transaction[]; patch: Partial<RowDraft> }[],
     texto: string,
     antesFixo: Map<string, Partial<RowDraft>> = new Map(),
+    aoSairDoCampo = false,
   ) {
     const comLinhas = passos.filter((p) => p.linhas.length);
     if (!comLinhas.length) return;
@@ -378,17 +380,20 @@ export function RevisaoPage() {
       const ids = new Set(p.linhas.map((t) => t.id));
       patchMany((t) => ids.has(t.id), p.patch);
     }
-    toast({
-      texto,
-      detalhe: 'Confira na tabela e salve para gravar.',
-      duracao: 8000, // tempo de ler e, se for o caso, desfazer
-      acao: {
-        label: 'Desfazer',
-        onClick: () => {
-          for (const [idLinha, a] of antes) patchRow(idLinha, a as Partial<RowDraft>);
+    const avisar = () =>
+      toast({
+        texto,
+        detalhe: 'Confira na tabela e salve para gravar.',
+        duracao: 8000, // tempo de ler e, se for o caso, desfazer
+        acao: {
+          label: 'Desfazer',
+          onClick: () => {
+            for (const [idLinha, a] of antes) patchRow(idLinha, a as Partial<RowDraft>);
+          },
         },
-      },
-    });
+      });
+    if (aoSairDoCampo) setTimeout(avisar, 300);
+    else avisar();
   }
 
   const nomeDaClassificacao = (id: string) => classificacaoPorId.get(id) ?? 'classificação sem nome';
@@ -436,7 +441,10 @@ export function RevisaoPage() {
     return { ...d, contas: [...d.contas].map(([conta, n]) => ({ conta, n })).sort((a, b) => b.n - a.n) };
   }
 
-  /** Saiu do campo da conta de uma linha: a classificação já tinha outra conta → pergunta (Sim troca todas, Não volta). */
+  /**
+   * Saiu do campo da conta de uma linha: a classificação já tinha outra conta → pergunta (Sim troca todas,
+   * Não volta). Não tinha → os outros lançamentos dela ainda sem conta recebem a mesma (pedido de 2026-12-22).
+   */
   function conferirContaDaLinha(txn: Transaction, antes: string) {
     const nova = get(txn.id).conta_contabil.trim();
     const id = txn.classificacao_id;
@@ -444,8 +452,17 @@ export function RevisaoPage() {
     const antigas = contasDaClassificacao(id, txn.id);
     if (antes.trim()) antigas.set(antes.trim(), (antigas.get(antes.trim()) ?? 0) + 1);
     antigas.delete(nova);
-    if (!antigas.size) return;
     const nome = nomeDaClassificacao(id);
+    if (!antigas.size) {
+      const semConta = linhasDaClassificacao(id).filter((t) => t.id !== txn.id && !get(t.id).conta_contabil.trim());
+      emPassos(
+        [{ linhas: semConta, patch: { conta_contabil: nova } }],
+        `${nome}: conta ${nova} também em mais ${qtdLancamentos(semConta.length)} sem conta`,
+        undefined,
+        true,
+      );
+      return;
+    }
     setTroca({
       nova,
       itens: [{ nome, antigas: [...antigas.keys()] }],
