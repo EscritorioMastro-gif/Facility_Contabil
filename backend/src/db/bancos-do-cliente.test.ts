@@ -61,4 +61,16 @@ describe('migration 0046 — bancos do cliente', () => {
   it('a conta é só número', async () => {
     await expect(guardar(ESC, ESC, A, '10.002')).rejects.toThrow(/check/);
   });
+
+  it('0047: banco no lançamento, contas no extrato e a origem "transferencia"', async () => {
+    const st = 'd0000000-0000-0000-0000-000000000001';
+    await db.exec(`insert into public.statements (id, owner_id, client_id, arquivo_nome, formato, status, bancos) values ('${st}', '${ESC}', '${A}', 'a.xlsx', 'xlsx', 'revisao', '[{"nome":"Nubank","conta":"8"}]')`);
+    const por = (origem: string) =>
+      como(db, ESC, () =>
+        db.query(`insert into public.transactions (owner_id, statement_id, ordem, data, descricao_raw, valor, direction, banco, origem_preenchimento) values ('${ESC}', '${st}', 0, '2026-11-01', 'X', 1, 'saida', 'Nubank', '${origem}')`),
+      );
+    await por('transferencia');
+    await expect(por('outra')).rejects.toThrow(/origem_preenchimento/);
+    await expect(db.exec(`update public.statements set bancos = '{}' where id = '${st}'`)).rejects.toThrow();
+  });
 });

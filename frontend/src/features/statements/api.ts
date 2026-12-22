@@ -27,8 +27,6 @@ export function textoMemoriaReaplicada(m: MemoriaReaplicada | undefined, outrosM
 }
 export type ImportResult = StatementDetail & {
   warnings: string[];
-  /** planilha com a coluna Banco: um extrato por conta de banco (o 1º é o `statement`) */
-  extratos?: StatementDetail[];
 };
 
 /** Cabeçalho de uma importação nova — o mesmo pro extrato e pra planilha Excel. */
@@ -262,6 +260,7 @@ export function useUpdateStatementHeader(statementId: string) {
   return useMutation({
     mutationFn: (fields: {
       banco_conta_contabil?: string;
+      contas_banco?: Array<{ nome: string; conta: string }>;
       hist_code_entrada?: string;
       hist_code_saida?: string;
       lote_numero?: number;

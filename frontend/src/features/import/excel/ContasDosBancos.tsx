@@ -27,7 +27,7 @@ export function ContasDosBancos({
       <div>
         <h2 className="font-display font-semibold text-slate-800">Conta contábil de cada banco (coluna {coluna})</h2>
         <p className="text-xs text-slate-500">
-          Fica guardada para as próximas planilhas deste cliente. Bancos com a mesma conta entram na mesma revisão.
+          Fica guardada para as próximas planilhas deste cliente. Os bancos entram juntos: uma revisão e um arquivo do Domínio.
         </p>
       </div>
       <ul className="divide-y divide-slate-100">

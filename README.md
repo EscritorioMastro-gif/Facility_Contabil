@@ -62,8 +62,9 @@ progresso, barra de ações) e os estilos base em `frontend/src/index.css`.
    Planilha com **mais de um banco**: marque a coluna **Banco** e informe a
    conta contábil de cada um. A conta fica na memória do cliente
    (`cliente_bancos`, migration `0046`) e volta preenchida no mês seguinte;
-   corrigir a conta do banco na Revisão corrige a memória. Cada conta de banco
-   vira um extrato, com a sua revisão e o seu arquivo do Domínio.
+   corrigir a conta do banco na Revisão corrige a memória. O banco fica
+   guardado em cada lançamento: todos entram num extrato só, com uma revisão e um
+   arquivo do Domínio. Transferência entre os bancos da planilha sai uma vez só.
    Planilha com a coluna **Classificação**: a conta contábil vem da
    **classificação** (a que ela usou no último mês da empresa); a memória pela
    descrição só entra quando a classificação ainda não tem conta.

@@ -224,7 +224,7 @@ function baseNaPasta(p: ParaNome, oQue: 'Dominio' | 'Extrato'): string {
   const [ano, mes] = p.competencia.split('-');
   const apelido = limpar(p.razao_social.split(/\s+/)[0] ?? '');
   let nome = `(${p.dominio_code}) ${oQue} ${mes}-${ano}${apelido ? ` ${apelido}` : ''}`;
-  if (p.extratos_no_mes > 1) nome += ` - conta ${limpar(p.banco_conta_contabil ?? '') || 'sem conta'}`;
+  if (p.extratos_no_mes > 1) nome += ` - conta ${limpar(p.banco_conta_contabil ?? '') || 'varios bancos'}`;
   if (p.mesma_conta_no_mes > 1 && p.period_start && p.period_end) {
     nome += ` - ${dia(p.period_start)} a ${dia(p.period_end)}`;
   }

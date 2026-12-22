@@ -21,7 +21,7 @@ class NormalizedTransaction(BaseModel):
     )
     banco: str | None = Field(
         default=None,
-        description="Nova importação Excel: o texto da coluna marcada como Banco (cada banco vira um extrato)",
+        description="Nova importação Excel: o texto da coluna marcada como Banco (o banco do lançamento)",
     )
 
 

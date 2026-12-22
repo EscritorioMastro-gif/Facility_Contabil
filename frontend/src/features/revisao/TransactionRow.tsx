@@ -19,6 +19,9 @@ export const TransactionRow = memo(function TransactionRow({
   iguais = 0,
   onIguais,
   onContaSaiu,
+  comBanco = false,
+  ladoEntreBancos = null,
+  outroBanco = '',
 }: {
   txn: Transaction;
   draft: RowDraft;
@@ -34,6 +37,11 @@ export const TransactionRow = memo(function TransactionRow({
   onIguais?: (descricao: string) => void;
   /** saiu do campo da conta depois de trocar: `antes` = a conta de quando entrou no campo */
   onContaSaiu?: (antes: string) => void;
+  /** planilha com mais de um banco: mostra a coluna Banco */
+  comBanco?: boolean;
+  /** transferência entre os bancos da planilha: a saída não entra no arquivo, sai pela entrada */
+  ladoEntreBancos?: 'saida' | 'entrada' | null;
+  outroBanco?: string;
 }) {
   const contaAoEntrar = useRef('');
   const ign = draft.ignorado;
@@ -59,6 +67,11 @@ export const TransactionRow = memo(function TransactionRow({
         />
       </td>
       <td className="whitespace-nowrap px-2 py-1 text-xs">{formatDate(txn.data)}</td>
+      {comBanco && (
+        <td className="max-w-[8rem] truncate px-2 py-1 text-xs text-slate-600" title={txn.banco ?? ''}>
+          {txn.banco || <span className="text-slate-300">—</span>}
+        </td>
+      )}
       <td className={`min-w-[12rem] px-2 py-1 text-xs ${ign ? 'line-through' : 'text-slate-700'}`}>
         <TextoDestacado texto={txn.descricao_raw} busca={{ termo: buscaTermo, modo: buscaModo }} />
         {iguais > 1 && onIguais && (
@@ -149,9 +162,18 @@ export const TransactionRow = memo(function TransactionRow({
       <td className="px-2 py-1">
         <span
           className="block max-w-[18rem] truncate text-[11px] text-slate-500"
-          title={preview}
+          title={ladoEntreBancos === 'saida' && !ign ? undefined : preview}
         >
-          {preview || <span className="text-slate-300">— vazio —</span>}
+          {ladoEntreBancos === 'saida' && !ign ? (
+            <span
+              className="chip chip-slate"
+              title={`Transferência entre os bancos: vai para o arquivo uma vez só, pela entrada no ${outroBanco}`}
+            >
+              não entra: sai pela entrada no {outroBanco}
+            </span>
+          ) : (
+            preview || <span className="text-slate-300">— vazio —</span>
+          )}
         </span>
       </td>
       <td className="whitespace-nowrap px-2 py-1 text-center">

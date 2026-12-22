@@ -42,15 +42,15 @@ describe('contasPorClassificacao', () => {
     expect((await contasPorClassificacao(b.client, { clientId: C })).get('camiseta')!.detalhe).toBe('Conta 10017 que essa classificação usou em 10/2026');
   });
 
-  it('mês ainda não gerado: só a conta posta à mão conta; o próprio extrato, transferência com par e inativado não', async () => {
+  it('mês ainda não gerado: só a conta posta à mão ou da memória conta; o próprio extrato, transferência com par e inativado não', async () => {
     const b = banco(
       [ext('rev', '10', { status: 'revisao' }), ext('eu', '11', { status: 'revisao' })],
       [
-        lan('rev', 'a', '1'), lan('rev', 'b', '2', { origem_preenchimento: 'memoria' }), lan('eu', 'c', '3'),
+        lan('rev', 'a', '1'), lan('rev', 'b', '2', { origem_preenchimento: 'historico' }), lan('rev', 'm', '6', { origem_preenchimento: 'memoria' }), lan('eu', 'c', '3'),
         lan('rev', 'd', '4', { transferencia_par_id: 'p' }), lan('rev', 'e', '5', { ignorado: true }),
       ],
     );
-    expect(await contas(b, 'eu')).toEqual({ a: '1' });
+    expect(await contas(b, 'eu')).toEqual({ a: '1', m: '6' });
   });
 });
 
@@ -122,5 +122,21 @@ describe('POST /statements/excel com a coluna Classificação', () => {
       ['CORREIO', '77', 'memoria', '5'],
       ['NOVO', null, 'vazio', '186'],
     ]);
+  });
+});
+
+describe('transferências', () => {
+  it('conta de outro banco da planilha não ensina; a descrição vem antes e cada uma pode ter a sua conta', async () => {
+    const b = banco(
+      [ext('out', '10', { bancos: [{ nome: 'NU', conta: '8' }, { nome: 'CX', conta: '10432' }] }), ext('nov', '11', { status: 'revisao', excel_mapeamento: { classificacao: 2 } })],
+      [
+        lan('out', 'tr', '10432'), lan('out', 'tr', '10432'), lan('out', 'tr', '10017'),
+        lan('nov', 'tr', null, { id: 'a', descricao_raw: 'MARIA', classificacao: { nome: 'Transferência de Saída' } }),
+        lan('nov', 'tr', null, { id: 'b', descricao_raw: 'OUTRA', classificacao: { nome: 'Transferência de Saída' } }),
+      ],
+      [{ id: 'r1', client_id: C, ativo: true, direction: 'saida', match_type: 'exact', pattern: 'MARIA', conta_contabil: '10496', hist_code: '5', hist_complemento_template: null, prioridade: 50, hits: 1 }],
+    );
+    await reaplicarMemoria(b.client, { clientId: C });
+    expect(b.tabelas.transactions.slice(3).map((t) => t.conta_contabil)).toEqual(['10496', '10017']);
   });
 });

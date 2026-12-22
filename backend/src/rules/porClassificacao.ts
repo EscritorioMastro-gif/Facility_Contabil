@@ -8,7 +8,8 @@
  * vale a memória pela descrição, como antes. A regra é a mesma do arquivo gerado
  * sozinho (painel/gerarSozinho.ts); aqui o mês conta também os extratos da
  * Importação. De extrato ainda não gerado, só a conta que o escritório pôs à
- * mão — senão o sistema aprenderia com o que ele mesmo preencheu.
+ * mão ou que veio da memória dele (mês excluído e importado de novo) — senão o
+ * sistema aprenderia com o que ele mesmo deduziu.
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { lerTodas, mapPgrstError } from '../lib/pgrst.js';
@@ -19,7 +20,7 @@ export type ContaPelaClassificacao = { conta: string; detalhe: string };
 /** Extratos olhados para trás: um ano de empresa com dois bancos, sem estourar o limite de linhas da leitura. */
 const EXTRATOS = 24;
 
-type Extrato = { id: string; status: string; period_end: string | null; created_at: string | null };
+type Extrato = { id: string; status: string; period_end: string | null; created_at: string | null; bancos?: Array<{ conta: string }> | null };
 type Linha = {
   statement_id: string;
   classificacao_id: string;
@@ -35,7 +36,7 @@ export async function contasPorClassificacao(
 ): Promise<Map<string, ContaPelaClassificacao>> {
   const { data, error } = await supabase
     .from('statements')
-    .select('id, status, period_end, created_at')
+    .select('id, status, period_end, created_at, bancos')
     .eq('client_id', p.clientId)
     .in('status', ['gerado', 'revisao'])
     .order('period_end', { ascending: false })
@@ -64,7 +65,9 @@ export async function contasPorClassificacao(
     const s = extratos.get(l.statement_id);
     // transferência com o outro banco achado: a conta é a do banco, não da classificação
     if (!s || l.transferencia_par_id) continue;
-    if (s.status !== 'gerado' && l.origem_preenchimento !== 'manual') continue;
+    // entre os bancos da planilha: idem
+    if (s.bancos?.some((b) => b.conta === l.conta_contabil)) continue;
+    if (s.status !== 'gerado' && !['manual', 'memoria'].includes(l.origem_preenchimento ?? '')) continue;
     const hs = porClasse.get(l.classificacao_id) ?? [];
     // só o mês: os bancos da mesma empresa somam no mesmo mês
     const competencia = String(s.period_end ?? s.created_at ?? '').slice(0, 7);

@@ -21,7 +21,7 @@ export function ResultadoImportacao({
 }) {
   const navigate = useNavigate();
   const porMemoria = result.transactions.filter(
-    (t) => ['memoria', 'conferir', 'historico'].includes(t.origem_preenchimento),
+    (t) => ['memoria', 'conferir', 'historico', 'transferencia'].includes(t.origem_preenchimento),
   ).length;
 
   return (

@@ -23,6 +23,8 @@ export type ExportLancamento = {
   descricao_raw: string;
   hist_complemento: string;
   classificacao_nome?: string;
+  /** conta do banco deste lançamento, quando o arquivo tem mais de um banco (senão vale a do arquivo) */
+  conta_banco?: string;
 };
 
 export type ExportInput = {
@@ -103,12 +105,14 @@ export function buildDominioFile(input: ExportInput): ExportResult {
 
   const empresa = onlyDigits(empresa_dominio);
   const cnpjD = onlyDigits(cnpj);
-  const banco = onlyDigits(conta_banco);
+  const bancoDe = (l: ExportLancamento) => onlyDigits(l.conta_banco ?? conta_banco);
   if (!empresa) throw new ExportError('Cliente sem código do Domínio.');
   if (!cnpjD) throw new ExportError('Cliente sem CNPJ/CPF.');
-  if (!banco) throw new ExportError('Defina a conta contábil do banco.');
-  if (banco.length > CONTA_LEN) {
-    throw new ExportError(`A conta contábil do banco (${banco}) tem mais de ${CONTA_LEN} dígitos.`);
+  for (const banco of new Set(lancamentos.map(bancoDe))) {
+    if (!banco) throw new ExportError('Defina a conta contábil do banco.');
+    if (banco.length > CONTA_LEN) {
+      throw new ExportError(`A conta contábil do banco (${banco}) tem mais de ${CONTA_LEN} dígitos.`);
+    }
   }
 
   const semConta = lancamentos.filter((l) => !onlyDigits(l.conta_contabil));
@@ -130,7 +134,6 @@ export function buildDominioFile(input: ExportInput): ExportResult {
     );
   }
 
-  const B = pad0(banco, CONTA_LEN);
   const empresaField = pad0(empresa, CONTA_LEN);
   const ordenado = [...lancamentos].sort(
     (a, b) => a.data.localeCompare(b.data) || a.ordem - b.ordem,
@@ -149,6 +152,7 @@ export function buildDominioFile(input: ExportInput): ExportResult {
 
   let totalCents = 0;
   ordenado.forEach((t, i) => {
+    const B = pad0(bancoDe(t), CONTA_LEN);
     const C = pad0(onlyDigits(t.conta_contabil), CONTA_LEN);
     const [deb, cred] = t.direction === 'entrada' ? [B, C] : [C, B];
     const compl = padR(

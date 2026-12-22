@@ -11,11 +11,13 @@ import { badRequest, notFound } from '../lib/httpError.js';
 import { logger } from '../lib/logger.js';
 import { buildDominioFile, ExportError, type ExportLancamento } from '../dominio/exporter.js';
 import type { ComplementoModo } from '../dominio/complemento.js';
+import { acharBanco, type ContaDoBanco } from './bancos.js';
+import { paresEntreBancos } from './entreBancos.js';
 
 export const EXPORT_BUCKET = 'exports';
 
 const STMT_COLS =
-  'id, client_id, arquivo_nome, storage_path, formato, banco_id, conta_ofx, period_start, period_end, banco_conta_contabil, hist_code_entrada, hist_code_saida, lote_numero, saldo_inicial, saldo_final, complemento_modo, status, origem_modulo, excel_mapeamento, erro_msg, totais, created_at, updated_at, aprovado_em, aprovado_por_email, aprovado_qtd, aprovado_pendentes, classificacao_alterada_em, titular_doc, conta_chave, conferencia, sistema_alterou_em';
+  'id, client_id, arquivo_nome, storage_path, formato, banco_id, conta_ofx, period_start, period_end, banco_conta_contabil, hist_code_entrada, hist_code_saida, lote_numero, saldo_inicial, saldo_final, complemento_modo, status, origem_modulo, excel_mapeamento, erro_msg, totais, created_at, updated_at, aprovado_em, aprovado_por_email, aprovado_qtd, aprovado_pendentes, classificacao_alterada_em, titular_doc, conta_chave, conferencia, sistema_alterou_em, bancos';
 
 type LinhaTransf = {
   ordem: number;
@@ -110,7 +112,7 @@ export async function gerarArquivoDominio(
         supabase
           .from('transactions')
           .select(
-            'ordem, data, direction, valor, conta_contabil, hist_code, descricao_raw, hist_complemento, ignorado, regra_sistema, transferencia_par_id, classificacao:classificacoes(nome)',
+            'ordem, data, direction, valor, banco, conta_contabil, hist_code, descricao_raw, hist_complemento, ignorado, regra_sistema, transferencia_par_id, classificacao:classificacoes(nome)',
           )
           .eq('statement_id', p.statementId)
           .order('ordem')
@@ -125,6 +127,12 @@ export async function gerarArquivoDominio(
     const ativos = txns
       .filter((t) => !t.ignorado && !transf.fora.has(t.ordem))
       .map((t) => (transf.conta.has(t.ordem) ? { ...t, conta_contabil: transf.conta.get(t.ordem)! } : t));
+
+    // planilha com a coluna Banco: cada lançamento na conta do banco dele, e a
+    // transferência entre dois bancos dela entra uma vez só (pela entrada)
+    const bancos = (stmt.bancos as ContaDoBanco[] | null | undefined) ?? null;
+    const bancoDe = acharBanco(bancos);
+    const contaDoBanco = (t: { banco?: string | null }) => bancoDe(t.banco)?.conta ?? '';
     if (!ativos.length) throw badRequest('Nenhum lançamento ativo para exportar.');
 
     const pendentes = ativos.filter(
@@ -137,8 +145,21 @@ export async function gerarArquivoDominio(
       );
     }
 
+    const jaNaEntrada = bancos
+      ? paresEntreBancos(
+          ativos.map((t) => ({
+            id: String(t.ordem),
+            data: t.data,
+            cents: Math.round(Number(t.valor) * 100),
+            direction: t.direction,
+            contaBanco: contaDoBanco(t),
+            conta: String(t.conta_contabil ?? '').trim(),
+          })),
+        )
+      : new Map<string, string>();
+
     const datas = ativos.map((t) => t.data).sort();
-    const lancamentos: ExportLancamento[] = ativos.map((t) => {
+    const lancamentos: ExportLancamento[] = ativos.filter((t) => !jaNaEntrada.has(String(t.ordem))).map((t) => {
       const classifRaw = Array.isArray(t.classificacao) ? t.classificacao[0] : t.classificacao;
       const classif = classifRaw as { nome: string } | null | undefined;
       return {
@@ -151,6 +172,7 @@ export async function gerarArquivoDominio(
         descricao_raw: t.descricao_raw ?? '',
         hist_complemento: t.hist_complemento ?? '',
         classificacao_nome: classif?.nome ?? '',
+        ...(bancos ? { conta_banco: contaDoBanco(t) } : {}),
       };
     });
 

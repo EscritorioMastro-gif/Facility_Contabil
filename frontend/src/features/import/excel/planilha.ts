@@ -7,7 +7,7 @@ export type Colunas = {
   valor: number | null;
   historico: number[];
   classificacao: number | null;
-  /** opcional: cada banco da coluna vira um extrato, com a conta contábil dele */
+  /** opcional: o banco de cada lançamento, com a conta contábil dele */
   banco: number | null;
 };
 export type Funcao = 'data' | 'valor' | 'historico' | 'classificacao' | 'banco';

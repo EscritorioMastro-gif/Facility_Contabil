@@ -36,7 +36,11 @@ export function StatementSummary({
       <div className="grid grid-cols-2 gap-x-6 gap-y-4 px-5 py-4 text-sm sm:grid-cols-3 lg:grid-cols-6">
         {!resumido && (
           <>
-            <Info label="Conta do banco" value={statement.banco_conta_contabil ?? '—'} mono />
+            {statement.bancos && statement.bancos.length > 1 ? (
+              <Info label="Contas dos bancos" value={statement.bancos.map((b) => `${b.nome || 'Sem banco'}: ${b.conta}`).join(' · ')} />
+            ) : (
+              <Info label="Conta do banco" value={statement.banco_conta_contabil ?? '—'} mono />
+            )}
             <Info label="Lote Domínio" value={String(statement.lote_numero)} mono />
           </>
         )}

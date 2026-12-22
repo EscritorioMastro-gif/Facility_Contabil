@@ -9,6 +9,9 @@ const conta = z
   .transform((s) => s.replace(/\D/g, ''))
   .refine((s) => s.length > 0, 'conta contábil obrigatória');
 
+/** A conta contábil de cada banco da planilha (coluna Banco). */
+const contasBanco = z.array(z.object({ nome: z.string().max(1000), conta })).max(100);
+
 const histCode = z
   .string()
   .trim()
@@ -43,7 +46,7 @@ export const excelMapeamentoSchema = z
     excluir: z.array(z.number().int().min(1)).max(20_000).default([]),
     /** coluna com a classificação de cada lançamento (opcional) — vira a classificação na Revisão */
     classificacao: coluna.nullable().optional(),
-    /** coluna com o banco de cada lançamento (opcional) — cada banco vira um extrato (bancos.ts) */
+    /** coluna com o banco de cada lançamento (opcional) — o lançamento guarda o banco dele (bancos.ts) */
     banco: coluna.nullable().optional(),
   })
   .refine((m) => {
@@ -76,7 +79,7 @@ export const createStatementExcelSchema = createStatementSchema
   .extend({
     banco_conta_contabil: conta.optional(),
     mapeamento: json.pipe(excelMapeamentoSchema),
-    contas_banco: json.pipe(z.array(z.object({ nome: z.string().max(1000), conta })).max(100)).optional(),
+    contas_banco: json.pipe(contasBanco).optional(),
   })
   .refine((d) => d.mapeamento.banco != null || !!d.banco_conta_contabil, {
     message: 'conta contábil obrigatória',
@@ -111,6 +114,8 @@ export const listStatementsQuerySchema = z.object({
 
 export const updateStatementSchema = z.object({
   banco_conta_contabil: conta.optional(),
+  /** importação com a coluna Banco: a conta de cada um */
+  contas_banco: contasBanco.optional(),
   hist_code_entrada: histCode.optional(),
   hist_code_saida: histCode.optional(),
   lote_numero: z.coerce.number().int().min(0).max(99_999_999).optional(),
@@ -146,7 +151,7 @@ export const transactionUpdateSchema = z.object({
     .default('0'),
   ignorado: z.boolean().optional().default(false),
   origem_preenchimento: z
-    .enum(['vazio', 'manual', 'regra', 'memoria', 'conferir', 'historico', 'padrao'])
+    .enum(['vazio', 'manual', 'regra', 'memoria', 'conferir', 'historico', 'padrao', 'transferencia'])
     .optional()
     .default('manual'),
 });

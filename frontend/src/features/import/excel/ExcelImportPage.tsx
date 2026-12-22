@@ -15,7 +15,6 @@ import { useCabecalhoImportacao } from '../useCabecalhoImportacao';
 import { CamposCabecalho, NotaContaBanco } from '../CamposCabecalho';
 import { ResultadoImportacao } from '../ResultadoImportacao';
 import { ContasDosBancos } from './ContasDosBancos';
-import { ResultadoPorBanco } from './ResultadoPorBanco';
 import { MapeamentoPlanilha } from './MapeamentoPlanilha';
 import {
   MAX_BANCOS,
@@ -52,7 +51,7 @@ function mensagem(err: unknown): string | null {
  * Classificação de cada lançamento (vai pra coluna Classificação da Revisão;
  * nome que não está na lista própria do cliente entra nela). Com a coluna Banco,
  * o operador informa a conta contábil de cada banco (fica na memória do cliente)
- * e cada banco vira um extrato. Depois segue o fluxo normal (Revisão).
+ * e todos entram num extrato só. Depois segue o fluxo normal (Revisão).
  */
 export function ExcelImportPage() {
   const cab = useCabecalhoImportacao();
@@ -187,9 +186,6 @@ export function ExcelImportPage() {
     createMut.reset();
   }
 
-  if (result?.extratos && result.extratos.length > 1) {
-    return <ResultadoPorBanco extratos={result.extratos} avisos={result.warnings} onNova={recomecar} />;
-  }
   if (result) {
     return (
       <ResultadoImportacao
@@ -273,7 +269,8 @@ export function ExcelImportPage() {
           </p>
           <p>
             Se a planilha tiver mais de um banco, marque a coluna como <b>Banco</b> (opcional): você informa a conta
-            contábil de cada um, ela fica guardada para as próximas planilhas do cliente, e cada banco vira uma revisão.
+            contábil de cada um, ela fica guardada para as próximas planilhas do cliente, e os bancos entram juntos numa
+            revisão só.
           </p>
           {origemColunas === 'anterior' && (
             <p className="alert alert-success">

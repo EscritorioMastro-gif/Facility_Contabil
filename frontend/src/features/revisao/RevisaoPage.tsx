@@ -25,21 +25,24 @@ import { ReimportarExtrato } from '@/features/statements/ReimportarExtrato';
 import { useClassificacoes } from '@/features/classificacao/api';
 import { transferenciaDoPar } from '@/features/classificacao/regraSistema';
 import { AvisoSistemaAlterou } from '@/features/classificacao/sistema';
+import { AvisoEntreBancos } from './AvisoEntreBancos';
 import { type AlvoEmMassa, BulkBar, type CamposEmMassa, type GrupoAplicarEm } from './BulkBar';
+import { ehNomeDeTransferencia, paresEntreBancos, possiveisPares, type LinhaDeBanco } from './entreBancos';
 import { etiquetaDaConta, type TipoOrigem } from './origemDaConta';
 import { TransactionRow } from './TransactionRow';
 import { type RowDraft, useRevisaoDraft } from './useRevisaoDraft';
 
 type Filter = 'todas' | 'entrada' | 'saida' | 'pendentes' | 'conferir' | 'inativadas' | 'sistema' | 'padrao';
 
-/** "sistema" = o sistema pôs a conta (mês anterior ou padrão das empresas) — pedido de 2026-12-12 */
-const PELO_SISTEMA: TipoOrigem[] = ['mes_anterior', 'padrao'];
+/** "sistema" = o sistema pôs a conta (mês anterior, padrão das empresas ou o outro banco) — pedido de 2026-12-12 */
+const PELO_SISTEMA: TipoOrigem[] = ['mes_anterior', 'padrao', 'transferencia'];
 
 /**
  * Uma conta por classificação (2026-12-11: "não deixar gravar outra conta depois que defini a 362; se eu
  * quiser trocar, aparecer mensagem: classificação já tem conta 362, tem certeza? a partir de agora isso muda
  * todas — SIM ou NÃO"). TrocaDeConta = a pergunta antes de trocar; Dividida = classificação que já está com
- * mais de uma conta no extrato (escolher a que vale antes de salvar / gerar).
+ * mais de uma conta no extrato (escolher a que vale antes de salvar / gerar). As de transferência ficam de
+ * fora (2026-12-22): cada uma pode ir para um banco ou pessoa diferente.
  */
 type TrocaDeConta = {
   nova: string;
@@ -112,7 +115,7 @@ export function RevisaoPage() {
     let conferir = 0;
     let entradas = 0;
     let saidas = 0;
-    const quem: Record<TipoOrigem, number> = { voce: 0, mes_anterior: 0, padrao: 0, memoria: 0, conferir: 0 };
+    const quem: Record<TipoOrigem, number> = { voce: 0, mes_anterior: 0, padrao: 0, transferencia: 0, memoria: 0, conferir: 0 };
     for (const t of transactions) {
       const d = get(t.id);
       if (d.ignorado) inut++;
@@ -128,7 +131,7 @@ export function RevisaoPage() {
         } else pend++;
       }
     }
-    const sistema = quem.mes_anterior + quem.padrao;
+    const sistema = quem.mes_anterior + quem.padrao + quem.transferencia;
     return { pend, prontos, inut, conferir, entradas, saidas, ativos: transactions.length - inut, quem, sistema };
   }, [transactions, get]);
 
@@ -175,6 +178,39 @@ export function RevisaoPage() {
     if (classifEscolhida) return transactions.filter((t) => t.classificacao_id === classifEscolhida.id);
     return transactions.filter(busca.combina);
   }, [transactions, busca.combina, classifEscolhida]);
+
+  // planilha com mais de um banco: coluna, filtro e transferências entre eles
+  const bancos = useMemo(() => data?.statement.bancos ?? [], [data]);
+  const comBanco = bancos.length > 1;
+  const [bancoFiltro, setBancoFiltro] = useState<string | null>(null);
+  const entreBancos = useMemo(() => {
+    const lados = new Map<string, { lado: 'saida' | 'entrada'; outro: string }>();
+    const possiveis: { saida: Transaction; entrada: Transaction }[] = [];
+    if (!comBanco) return { lados, possiveis };
+    const contaDe = new Map(bancos.map((b) => [b.nome, b.conta]));
+    const porId = new Map(transactions.map((t) => [t.id, t]));
+    const linhas: LinhaDeBanco[] = transactions
+      .filter((t) => !get(t.id).ignorado)
+      .map((t) => ({
+        id: t.id,
+        data: t.data,
+        cents: Math.round(Number(t.valor) * 100),
+        direction: t.direction,
+        contaBanco: contaDe.get(t.banco ?? '') ?? '',
+        conta: get(t.id).conta_contabil.trim(),
+        transferencia: t.classificacao_id
+          ? ehNomeDeTransferencia(classificacaoPorId.get(t.classificacao_id))
+          : ehNomeDeTransferencia(t.descricao_raw),
+        semClassificacao: !t.classificacao_id,
+      }));
+    const pares = paresEntreBancos(linhas);
+    for (const [s, e] of pares) {
+      lados.set(s, { lado: 'saida', outro: porId.get(e)!.banco || 'outro banco' });
+      lados.set(e, { lado: 'entrada', outro: porId.get(s)!.banco || 'outro banco' });
+    }
+    for (const [s, e] of possiveisPares(linhas, pares)) possiveis.push({ saida: porId.get(s)!, entrada: porId.get(e)! });
+    return { lados, possiveis };
+  }, [bancos, comBanco, transactions, get, classificacaoPorId]);
 
   // histórico idêntico em mais de um lançamento → botão "N iguais" na linha, que filtra os idênticos
   const iguaisPorHistorico = useMemo(() => {
@@ -248,6 +284,7 @@ export function RevisaoPage() {
 
   const shown = useMemo(() => {
     return naBusca.filter((t) => {
+      if (bancoFiltro != null && (t.banco ?? '') !== bancoFiltro) return false;
       const d = get(t.id);
       if (filter === 'todas') return true;
       if (filter === 'inativadas') return d.ignorado;
@@ -260,7 +297,7 @@ export function RevisaoPage() {
       }
       return !d.ignorado && t.direction === filter;
     });
-  }, [naBusca, get, filter]);
+  }, [naBusca, get, filter, bancoFiltro]);
 
   const encontradosAtivos = useMemo(() => shown.filter((t) => !get(t.id).ignorado).length, [shown, get]);
 
@@ -272,7 +309,10 @@ export function RevisaoPage() {
           .map((d) => `d:${d}:${busca.termo}`)
           .find((v) => opcoesAplicarEm.repetidos.has(v))
       : undefined;
-  const aplicarEm = classifEscolhida
+  // com um banco escolhido, o alvo é só o que a tabela mostra
+  const aplicarEm = bancoFiltro != null
+    ? 'busca'
+    : classifEscolhida
     ? `c:${classifEscolhida.id}`
     : historicoEscolhido
       ? historicoEscolhido
@@ -285,7 +325,7 @@ export function RevisaoPage() {
   const pag = usePaginacao(
     shown,
     'revisao',
-    `${filter}|${porClassificacao ? `c:${classifFiltro}` : `${busca.modo}|${busca.termo}`}`,
+    `${filter}|${bancoFiltro ?? '*'}|${porClassificacao ? `c:${classifFiltro}` : `${busca.modo}|${busca.termo}`}`,
   );
 
   // Ctrl+S salva (o mesmo que o botão "Salvar")
@@ -299,7 +339,9 @@ export function RevisaoPage() {
 
   /** Lançamentos ativos que uma ação em massa alcança: uma direção inteira ou o que o filtro mostra na tela. */
   function linhasDoAlvo(alvo: AlvoEmMassa): Transaction[] {
-    const base = alvo === 'busca' ? shown : transactions.filter((t) => t.direction === alvo);
+    const base = alvo === 'busca'
+        ? shown
+        : transactions.filter((t) => t.direction === alvo && (bancoFiltro == null || (t.banco ?? '') === bancoFiltro));
     return base.filter((t) => !get(t.id).ignorado);
   }
 
@@ -355,6 +397,21 @@ export function RevisaoPage() {
   const linhasDaClassificacao = (id: string) =>
     transactions.filter((t) => t.classificacao_id === id && !transferenciaDoPar(t) && !get(t.id).ignorado);
 
+  /** Transferência: cada lançamento pode ter a sua conta. */
+  const contaLivre = (id: string) => ehNomeDeTransferencia(classificacaoPorId.get(id));
+
+  /** É a mesma transferência: cada ponta com a conta do outro banco (no arquivo sai uma vez só). */
+  function marcarEntreBancos(saida: Transaction, entrada: Transaction) {
+    const contaDe = (t: Transaction) => bancos.find((b) => b.nome === (t.banco ?? ''))?.conta ?? '';
+    emPassos(
+      [
+        { linhas: [saida], patch: { conta_contabil: contaDe(entrada) } },
+        { linhas: [entrada], patch: { conta_contabil: contaDe(saida) } },
+      ],
+      'Transferência entre os bancos: vai para o arquivo uma vez só',
+    );
+  }
+
   /** Contas (e quantos lançamentos em cada) de uma classificação, como está na tela. */
   function contasDaClassificacao(id: string, exceto?: string): Map<string, number> {
     const m = new Map<string, number>();
@@ -370,6 +427,7 @@ export function RevisaoPage() {
   function classificacaoDividida(): Dividida | null {
     const ids = [...new Set(transactions.map((t) => t.classificacao_id).filter((c): c is string => !!c))];
     const divididas = ids
+      .filter((id) => !contaLivre(id))
       .map((id) => ({ classifId: id, nome: nomeDaClassificacao(id), contas: contasDaClassificacao(id) }))
       .filter((d) => d.contas.size > 1)
       .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
@@ -382,7 +440,7 @@ export function RevisaoPage() {
   function conferirContaDaLinha(txn: Transaction, antes: string) {
     const nova = get(txn.id).conta_contabil.trim();
     const id = txn.classificacao_id;
-    if (!id || !nova || transferenciaDoPar(txn) || get(txn.id).ignorado) return;
+    if (!id || !nova || contaLivre(id) || transferenciaDoPar(txn) || get(txn.id).ignorado) return;
     const antigas = contasDaClassificacao(id, txn.id);
     if (antes.trim()) antigas.set(antes.trim(), (antigas.get(antes.trim()) ?? 0) + 1);
     antigas.delete(nova);
@@ -415,7 +473,7 @@ export function RevisaoPage() {
   function applyCampos(c: CamposEmMassa) {
     const linhas = linhasDoAlvo('busca');
     const conta = c.conta?.trim();
-    const classifs = [...new Set(linhas.filter((t) => t.classificacao_id && !transferenciaDoPar(t)).map((t) => t.classificacao_id!))];
+    const classifs = [...new Set(linhas.filter((t) => t.classificacao_id && !contaLivre(t.classificacao_id) && !transferenciaDoPar(t)).map((t) => t.classificacao_id!))];
     const comOutraConta = conta
       ? classifs.flatMap((id) => {
           const m = contasDaClassificacao(id);
@@ -582,6 +640,8 @@ export function RevisaoPage() {
         </p>
       )}
 
+      <AvisoEntreBancos pares={entreBancos.possiveis} onUsar={marcarEntreBancos} />
+
       {/* progresso */}
       <div className="card p-5">
         <div className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-5">
@@ -604,12 +664,14 @@ export function RevisaoPage() {
       <HeaderForm
         st={{
           banco_conta_contabil: st.banco_conta_contabil ?? '',
+          bancos: st.bancos ?? null,
           hist_code_entrada: st.hist_code_entrada,
           hist_code_saida: st.hist_code_saida,
           lote_numero: st.lote_numero,
         }}
         onSave={(f) => header.mutate(f, { onSuccess: () => toast({ texto: 'Cabeçalho salvo' }) })}
         saving={header.isPending}
+        lancamentosNaoSalvos={isDirty}
       />
 
       <BulkBar
@@ -643,6 +705,21 @@ export function RevisaoPage() {
             { value: 'todas', label: 'Todas', count: transactions.length },
           ]}
         />
+        {comBanco && (
+          <select
+            className="input h-10 w-auto"
+            aria-label="Filtrar pelo banco"
+            value={bancoFiltro == null ? '' : `b:${bancoFiltro}`}
+            onChange={(e) => setBancoFiltro(e.target.value ? e.target.value.slice(2) : null)}
+          >
+            <option value="">Todos os bancos</option>
+            {bancos.map((b) => (
+              <option key={b.nome} value={`b:${b.nome}`}>
+                {b.nome || 'Sem banco'} ({transactions.filter((t) => (t.banco ?? '') === b.nome).length})
+              </option>
+            ))}
+          </select>
+        )}
         <BuscaHistorico busca={busca} className="w-full md:w-auto md:min-w-[18rem] md:max-w-md md:flex-1" />
         <p className="ml-auto hidden items-center gap-1.5 text-xs text-slate-500 lg:flex">
           <Kbd>Ctrl</Kbd>
@@ -684,6 +761,7 @@ export function RevisaoPage() {
                 Inativar
               </th>
               <th className="px-2 py-2">Data</th>
+              {comBanco && <th className="px-2 py-2">Banco</th>}
               <th className="px-2 py-2">Histórico do extrato</th>
               <th className="px-2 py-2 text-right">Valor</th>
               <th className="px-2 py-2">Tipo</th>
@@ -711,6 +789,9 @@ export function RevisaoPage() {
                 iguais={iguaisPorHistorico.get(normalizarBusca(txn.descricao_raw)) ?? 0}
                 onIguais={filtrarIguais}
                 onContaSaiu={(antes) => conferirContaDaLinha(txn, antes)}
+                comBanco={comBanco}
+                ladoEntreBancos={entreBancos.lados.get(txn.id)?.lado}
+                outroBanco={entreBancos.lados.get(txn.id)?.outro}
               />
             ))}
           </tbody>
@@ -873,22 +954,29 @@ function HeaderForm({
   st,
   onSave,
   saving,
+  lancamentosNaoSalvos,
 }: {
   st: {
     banco_conta_contabil: string;
+    /** planilha com a coluna Banco: uma conta por banco no lugar da "Conta do banco" */
+    bancos: { nome: string; conta: string }[] | null;
     hist_code_entrada: string;
     hist_code_saida: string;
     lote_numero: number;
   };
   onSave: (f: {
     banco_conta_contabil?: string;
+    contas_banco?: { nome: string; conta: string }[];
     hist_code_entrada?: string;
     hist_code_saida?: string;
     lote_numero?: number;
   }) => void;
   saving: boolean;
+  /** trocar a conta de um banco muda as transferências no servidor: o que não foi salvo se perderia */
+  lancamentosNaoSalvos: boolean;
 }) {
   const [banco, setBanco] = useState(st.banco_conta_contabil);
+  const [contas, setContas] = useState(st.bancos ?? []);
   const [he, setHe] = useState(st.hist_code_entrada);
   const [hs, setHs] = useState(st.hist_code_saida);
   const [lote, setLote] = useState(st.lote_numero);
@@ -904,7 +992,13 @@ function HeaderForm({
     setLote(st.lote_numero);
   }, [st.banco_conta_contabil, st.hist_code_entrada, st.hist_code_saida, st.lote_numero]);
 
+  useEffect(() => setContas(st.bancos ?? []), [st.bancos]);
+
+  const mudouConta = contas.some((c, i) => c.conta !== st.bancos?.[i]?.conta);
+  const salvarAntes = mudouConta && lancamentosNaoSalvos;
+  const faltaConta = contas.some((c) => !c.conta) || salvarAntes;
   const dirty =
+    mudouConta ||
     banco !== st.banco_conta_contabil ||
     he !== st.hist_code_entrada ||
     hs !== st.hist_code_saida ||
@@ -916,9 +1010,9 @@ function HeaderForm({
       className="card flex flex-col p-5 text-sm"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!dirty || saving) return;
+        if (!dirty || saving || faltaConta) return;
         onSave({
-          banco_conta_contabil: banco,
+          ...(st.bancos?.length ? (mudouConta ? { contas_banco: contas } : {}) : { banco_conta_contabil: banco }),
           hist_code_entrada: he,
           hist_code_saida: hs,
           lote_numero: lote,
@@ -928,9 +1022,24 @@ function HeaderForm({
       <p className="card-title">Cabeçalho do Domínio</p>
       {/* 4 campos numa linha; 2 × 2 em tela estreita */}
       <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Field label="Conta do banco">
-          <input className="input input-mono h-10" value={banco} onChange={(e) => setBanco(e.target.value)} />
-        </Field>
+        {contas.length ? (
+          contas.map((c, i) => (
+            <Field key={c.nome} label={`Conta: ${c.nome || 'sem banco'}`}>
+              <input
+                className="input input-mono h-10"
+                inputMode="numeric"
+                value={c.conta}
+                onChange={(e) =>
+                  setContas((cs) => cs.map((x, j) => (j === i ? { ...x, conta: e.target.value.replace(/\D/g, '') } : x)))
+                }
+              />
+            </Field>
+          ))
+        ) : (
+          <Field label="Conta do banco">
+            <input className="input input-mono h-10" value={banco} onChange={(e) => setBanco(e.target.value)} />
+          </Field>
+        )}
         <Field label="Lote Domínio">
           <input
             className="input input-mono h-10"
@@ -960,10 +1069,10 @@ function HeaderForm({
         {dirty && !saving && (
           <span className="flex items-center gap-2 text-xs font-semibold text-amber-700">
             <span className="h-2 w-2 rounded-full bg-amber-500" aria-hidden="true" />
-            Alterado — falta salvar
+            {salvarAntes ? 'Salve os lançamentos antes de trocar a conta do banco' : 'Alterado — falta salvar'}
           </span>
         )}
-        <button type="submit" className={dirty ? 'btn-primary' : 'btn-ghost'} disabled={!dirty || saving}>
+        <button type="submit" className={dirty ? 'btn-primary' : 'btn-ghost'} disabled={!dirty || saving || faltaConta}>
           {saving ? 'Salvando…' : 'Salvar cabeçalho'}
         </button>
       </div>
@@ -1008,7 +1117,9 @@ function QuemPosAConta({
             </button>{' '}
             (
             {quem.mes_anterior > 0 && `mês anterior ${quem.mes_anterior}`}
-            {quem.mes_anterior > 0 && quem.padrao > 0 && ', '}
+            {quem.mes_anterior > 0 && quem.transferencia > 0 && ', '}
+            {quem.transferencia > 0 && `entre bancos ${quem.transferencia}`}
+            {quem.mes_anterior + quem.transferencia > 0 && quem.padrao > 0 && ', '}
             {quem.padrao > 0 && (
               <button type="button" className="link" onClick={() => onFiltrar('padrao')} title="Ver só as contas pelo padrão das empresas">
                 padrão {quem.padrao}

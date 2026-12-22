@@ -46,7 +46,7 @@ export type ExcelMapeamento = {
   excluir: number[];
   /** coluna com a classificação de cada lançamento (opcional) — vira a classificação na Revisão */
   classificacao?: number | null;
-  /** coluna com o banco de cada lançamento (opcional) — cada banco vira um extrato.
+  /** coluna com o banco de cada lançamento (opcional) — o lançamento guarda o banco dele.
    *  null = o operador não quis; ausente = importação de antes dessa coluna existir */
   banco?: number | null;
   /** no extrato gravado: os bancos da planilha que entraram nele */
@@ -100,6 +100,8 @@ export type Statement = {
   complemento_modo: ComplementoModo;
   status: StatementStatus;
   origem_modulo: OrigemModulo;
+  /** planilha com a coluna Banco: a conta contábil de cada um (nome '' = linhas sem banco) — migration 0047 */
+  bancos?: { nome: string; conta: string }[] | null;
   /** preenchido só nas importações de planilha Excel com colunas escolhidas na mão */
   excel_mapeamento: ExcelMapeamento | null;
   erro_msg: string | null;
@@ -133,9 +135,11 @@ export type Transaction = {
   ignorado: boolean;
   regra_id: string | null;
   /** quem pôs a conta: 'manual' = o escritório; 'historico' / 'padrao' = o sistema (mês anterior / outras empresas) */
-  origem_preenchimento: 'vazio' | 'manual' | 'regra' | 'memoria' | 'conferir' | 'historico' | 'padrao';
+  origem_preenchimento: 'vazio' | 'manual' | 'regra' | 'memoria' | 'conferir' | 'historico' | 'padrao' | 'transferencia';
   /** por que o sistema pôs essa conta (ex.: "Conta 362 do último mês gerado (10/2026)") — migration 0043 */
   origem_detalhe?: string | null;
+  /** banco do lançamento, na planilha com a coluna Banco */
+  banco?: string | null;
   classificacao_id: string | null;
   /** classificação posta pela memória: 'memoria' = sempre foi essa; 'conferir' = sugestão (já teve outras) */
   classificacao_origem?: 'memoria' | 'conferir' | null;

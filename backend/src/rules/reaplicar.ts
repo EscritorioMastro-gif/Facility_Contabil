@@ -22,6 +22,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { emLotes, lerTodas, mapPgrstError } from '../lib/pgrst.js';
+import { ehNomeDeTransferencia } from '../statements/entreBancos.js';
 import { classify, type Origem, type Rule } from './match.js';
 import { contasPorClassificacao, type ContaPelaClassificacao } from './porClassificacao.js';
 
@@ -49,6 +50,7 @@ export type LinhaParaMemoria = {
   ignorado: boolean;
   origem_preenchimento: string | null;
   transferencia_par_id?: string | null;
+  classificacao?: { nome: string } | { nome: string }[] | null;
 };
 
 export type ContaDaMemoria = {
@@ -60,6 +62,10 @@ export type ContaDaMemoria = {
   origem_preenchimento: Origem | 'historico';
   origem_detalhe: string | null;
 };
+
+/** Transferência: cada uma pode ir para uma conta — não segue "uma classificação, uma conta" (2026-12-22). */
+const deTransferencia = (l: LinhaParaMemoria) =>
+  ehNomeDeTransferencia((Array.isArray(l.classificacao) ? l.classificacao[0] : l.classificacao)?.nome);
 
 const txt = (v: unknown) => String(v ?? '').trim();
 
@@ -82,7 +88,8 @@ export function contasDaMemoria(
     // só o que ninguém mexeu; transferência entre contas é o sistema que resolve
     if (l.origem_preenchimento !== 'vazio' || txt(l.conta_contabil) || l.transferencia_par_id) continue;
     const m = classify(rules, { direction: l.direction, description: l.descricao_raw ?? '' });
-    const daClasse = l.classificacao_id ? porClassificacao?.get(l.classificacao_id) : undefined;
+    const pelaDescricao = deTransferencia(l) && !!txt(m?.rule.conta_contabil);
+    const daClasse = l.classificacao_id && !pelaDescricao ? porClassificacao?.get(l.classificacao_id) : undefined;
     if (daClasse) {
       // o histórico e o complemento da memória só valem se forem dessa mesma conta
       const mesma = m && txt(m.rule.conta_contabil) === daClasse.conta ? m.rule : null;
@@ -111,7 +118,7 @@ export function contasDaMemoria(
   // uma classificação, uma conta: as que já estão no extrato + as da memória
   const contasDaClassificacao = new Map<string, Set<string>>();
   for (const l of ativas) {
-    if (!l.classificacao_id) continue;
+    if (!l.classificacao_id || deTransferencia(l)) continue;
     const conta = achou.has(l.id) ? achou.get(l.id)!.conta_contabil : txt(l.conta_contabil);
     if (!conta) continue;
     const s = contasDaClassificacao.get(l.classificacao_id) ?? new Set<string>();
@@ -128,7 +135,7 @@ export function contasDaMemoria(
 }
 
 const COLS_LINHA =
-  'id, direction, descricao_raw, conta_contabil, hist_code, hist_complemento, classificacao_id, ignorado, origem_preenchimento, transferencia_par_id';
+  'id, direction, descricao_raw, conta_contabil, hist_code, hist_complemento, classificacao_id, ignorado, origem_preenchimento, transferencia_par_id, classificacao:classificacoes(nome)';
 
 export type MemoriaReaplicada = { extratos: number; lancamentos: number };
 

@@ -1,6 +1,7 @@
 /**
  * Coluna Banco da Nova importação Excel (pedido de 2026-12-22): a planilha traz
- * vários bancos e cada um vira um extrato, com a conta contábil dele. A conta
+ * vários bancos num extrato só; cada lançamento guarda o banco dele e o extrato,
+ * a conta contábil de cada um (`statements.bancos`, migration 0047). A conta
  * informada fica na memória da empresa (`cliente_bancos`, migration 0046) e
  * volta preenchida na próxima planilha.
  */
@@ -26,11 +27,9 @@ export const chaveDoBanco = (nome: string | null | undefined) =>
 
 export type ContaDoBanco = { nome: string; conta: string };
 export type BancoDaMemoria = { chave: string; nome: string; conta_contabil: string };
-/** Um extrato a criar: os bancos que usam a mesma conta contábil entram juntos. */
-export type GrupoDoBanco = { conta: string; nomes: string[]; transactions: ParsedTransaction[] };
 
-/** Separa os lançamentos pela conta do banco de cada um, na ordem em que aparecem na planilha. */
-export function separarPorBanco(transactions: ParsedTransaction[], contas: ContaDoBanco[]): GrupoDoBanco[] {
+/** Os bancos da planilha com a conta de cada um, na ordem em que aparecem (nome '' = linhas sem banco). */
+export function bancosDoExtrato(transactions: ParsedTransaction[], contas: ContaDoBanco[]): ContaDoBanco[] {
   const contaDe = new Map(contas.map((c) => [chaveDoBanco(c.nome), c.conta]));
   const vistos = new Map<string, string>(); // chave → nome como está na planilha
   for (const t of transactions) {
@@ -44,22 +43,20 @@ export function separarPorBanco(transactions: ParsedTransaction[], contas: Conta
   }
   const faltam = [...vistos].filter(([k]) => !contaDe.get(k)).map(([, nome]) => nome || 'linhas sem banco');
   if (faltam.length) throw badRequest(`Informe a conta contábil de: ${faltam.join(', ')}.`);
-
-  const grupos = new Map<string, GrupoDoBanco>();
-  for (const t of transactions) {
-    const k = chaveDoBanco(t.banco);
-    const conta = contaDe.get(k)!;
-    const g = grupos.get(conta) ?? { conta, nomes: [], transactions: [] };
-    const nome = vistos.get(k)!;
-    if (nome && !g.nomes.includes(nome)) g.nomes.push(nome);
-    g.transactions.push(t);
-    grupos.set(conta, g);
-  }
-  return [...grupos.values()];
+  return [...vistos].map(([k, nome]) => ({ nome, conta: contaDe.get(k)! }));
 }
 
-/** Como o banco aparece no Histórico e nas mensagens. */
-export const rotuloDoGrupo = (g: GrupoDoBanco) => (g.nomes.join(', ') || 'Sem banco').slice(0, 80).trim();
+/** O banco (e a conta) de um lançamento, pelo nome escrito na planilha. */
+export function acharBanco(bancos: ContaDoBanco[] | null | undefined) {
+  const por = new Map((bancos ?? []).map((b) => [chaveDoBanco(b.nome), b]));
+  return (nome: string | null | undefined) => por.get(chaveDoBanco(nome));
+}
+
+/** A conta que vale para o extrato inteiro, quando todos os bancos usam a mesma. */
+export function contaUnica(bancos: ContaDoBanco[]): string | null {
+  const contas = new Set(bancos.map((b) => b.conta));
+  return contas.size === 1 ? [...contas][0]! : null;
+}
 
 /** As contas de banco já informadas para a empresa. */
 export async function lerBancos(supabase: SupabaseClient, clientId: string): Promise<BancoDaMemoria[]> {

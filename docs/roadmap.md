@@ -266,9 +266,10 @@ Nada de adivinhar layout: o operador diz qual coluna é Data, Valor e Histórico
   automática não sabe as colunas) — trocar a planilha = nova importação Excel.
 - .xlsx, .xlsm e .xls (Excel 97-2003); até 10.000 lançamentos.
 - **Coluna Banco** (2026-12-22, `backend/src/statements/bancos.ts`): opcional; um
-  extrato por conta de banco, todos ou nenhum (as travas de todos são conferidas
-  antes de criar o primeiro). Nome igual sem diferença de acento/maiúsculas.
-  Transferência entre os bancos aparece nos dois extratos — inativar um lado.
+  extrato só, com o banco em cada lançamento (`transactions.banco`) e a conta de
+  cada banco em `statements.bancos` (migration 0047). Transferência entre dois
+  bancos da planilha (`entreBancos.ts`): cada ponta com a conta do outro banco e,
+  no arquivo do Domínio, um lançamento só, pela entrada.
 
 ## Onde paramos (2026-09-04)
 

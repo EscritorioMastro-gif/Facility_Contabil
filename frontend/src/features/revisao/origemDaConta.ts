@@ -7,6 +7,7 @@
  *   você                    o escritório digitou (ou trocou a conta que o sistema pôs)
  *   sistema · mês anterior  a conta que a classificação teve no último mês gerado
  *   sistema · padrão        a conta que as outras empresas usam (plano de contas)
+ *   sistema · entre bancos  o outro lado da transferência, na mesma planilha (coluna Banco)
  *   memória / conferir      Importação: a conta que essa descrição já teve
  *
  * Olha o que está na tela: trocou a conta e ainda não salvou → já é "você".
@@ -14,7 +15,7 @@
 import type { Transaction } from '@/lib/types';
 import type { RowDraft } from './useRevisaoDraft';
 
-export type TipoOrigem = 'voce' | 'mes_anterior' | 'padrao' | 'memoria' | 'conferir';
+export type TipoOrigem = 'voce' | 'mes_anterior' | 'padrao' | 'transferencia' | 'memoria' | 'conferir';
 
 export type EtiquetaConta = { tipo: TipoOrigem; rotulo: string; dica: string; chip: string };
 
@@ -44,6 +45,13 @@ export function etiquetaDaConta(
         dica: txn.origem_detalhe || 'O sistema pôs a conta que as outras empresas usam para essa classificação',
         chip: 'chip-brand',
       };
+    case 'transferencia':
+      return {
+        tipo: 'transferencia',
+        rotulo: 'sistema · entre bancos',
+        dica: txn.origem_detalhe || 'O sistema achou o outro lado da transferência no outro banco e pôs a conta dele',
+        chip: 'chip-sky',
+      };
     case 'memoria':
       return {
         tipo: 'memoria',
@@ -69,6 +77,6 @@ export function origemAoSalvar(
   mudouConta: boolean,
   mudouHistorico: boolean,
 ): Transaction['origem_preenchimento'] {
-  if (origem === 'historico' || origem === 'padrao') return mudouConta ? 'manual' : origem;
+  if (origem === 'historico' || origem === 'padrao' || origem === 'transferencia') return mudouConta ? 'manual' : origem;
   return mudouConta || mudouHistorico ? 'manual' : origem;
 }
