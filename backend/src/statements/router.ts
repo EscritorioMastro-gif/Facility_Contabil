@@ -4,6 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { LIMITE_LINHAS, emLotes, lerTodas, mapPgrstError } from '../lib/pgrst.js';
 import { badRequest, forbidden, HttpError, notFound } from '../lib/httpError.js';
 import { logger } from '../lib/logger.js';
+import { travaDoArquivo } from '../lib/travaArquivo.js';
 import { escritorioDe, souAdminDoEscritorio } from '../lib/escritorio.js';
 import {
   bulkUpdateTransactionsSchema,
@@ -593,7 +594,7 @@ function arquivo(file: Express.Multer.File) {
 // --------------------------------------------------------------------------- #
 // POST /  — upload + parse
 // --------------------------------------------------------------------------- #
-statementsRouter.post('/', upload.single('file'), async (req, res, next) => {
+statementsRouter.post('/', upload.single('file'), travaDoArquivo, async (req, res, next) => {
   try {
     if (!req.file) throw badRequest('Arquivo do extrato é obrigatório (campo "file")');
     const dto = createStatementSchema.parse(req.body);
@@ -644,7 +645,7 @@ async function mapeamentoAnterior(supabase: SupabaseClient, clientId: string): P
 }
 
 // POST /excel/planilha — a aba como grade, pra escolher as colunas (não grava nada)
-statementsRouter.post('/excel/planilha', upload.single('file'), async (req, res, next) => {
+statementsRouter.post('/excel/planilha', upload.single('file'), travaDoArquivo, async (req, res, next) => {
   try {
     if (!req.file) throw badRequest('Arquivo da planilha é obrigatório (campo "file")');
     const dto = lerPlanilhaSchema.parse(req.body);
@@ -672,7 +673,7 @@ statementsRouter.post('/excel/planilha', upload.single('file'), async (req, res,
 });
 
 // POST /excel — importa pelas colunas escolhidas e segue o fluxo normal (Revisão)
-statementsRouter.post('/excel', upload.single('file'), async (req, res, next) => {
+statementsRouter.post('/excel', upload.single('file'), travaDoArquivo, async (req, res, next) => {
   try {
     if (!req.file) throw badRequest('Arquivo da planilha é obrigatório (campo "file")');
     const dto = createStatementExcelSchema.parse(req.body);
@@ -715,7 +716,7 @@ statementsRouter.post('/excel', upload.single('file'), async (req, res, next) =>
 // (sem conta do banco / histórico — isso só é definido quando "puxado" pra
 // Importação). Mesma tabela `statements`, origem_modulo='classificacao'.
 // --------------------------------------------------------------------------- #
-statementsRouter.post('/classificar', upload.single('file'), async (req, res, next) => {
+statementsRouter.post('/classificar', upload.single('file'), travaDoArquivo, async (req, res, next) => {
   const supabase = db(req);
   let statementId: string | null = null;
 
@@ -818,7 +819,7 @@ statementsRouter.post('/classificar', upload.single('file'), async (req, res, ne
 // --------------------------------------------------------------------------- #
 // POST /:id/reimport  — troca o arquivo de uma importação, mantém o resto
 // --------------------------------------------------------------------------- #
-statementsRouter.post('/:id/reimport', upload.single('file'), async (req, res, next) => {
+statementsRouter.post('/:id/reimport', upload.single('file'), travaDoArquivo, async (req, res, next) => {
   const supabase = db(req);
   const statementId = req.params.id as string;
 

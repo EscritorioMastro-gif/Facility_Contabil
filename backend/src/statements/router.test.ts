@@ -7,6 +7,7 @@ import { callParser, callParserExcel, lerPlanilha } from './parserClient.js';
 import { statementsRouter } from './router.js';
 import { errorHandler } from '../middleware/error.js';
 import { makeFakeSupabase, type FakeHandler, type FakeOp, type FakeStorageHandler } from '../test/fakeSupabase.js';
+import { PLANILHA, PDF_MINIMO } from '../test/xlsx.js';
 import { unprocessable } from '../lib/httpError.js';
 
 const mockedParser = vi.mocked(callParser);
@@ -274,7 +275,7 @@ describe('POST /statements', () => {
       .post('/statements')
       .field('client_id', '11111111-1111-1111-1111-111111111111')
       .field('banco_conta_contabil', '10002')
-      .attach('file', Buffer.from('%PDF'), 'e.pdf');
+      .attach('file', PDF_MINIMO, 'e.pdf');
 
     expect(res.status).toBe(422);
     expect(updates.some((u) => (u.payload as { status?: string }).status === 'erro')).toBe(true);
@@ -344,7 +345,7 @@ describe('POST /statements/excel/planilha', () => {
     const res = await request(app)
       .post('/statements/excel/planilha')
       .field('client_id', CLIENTE)
-      .attach('file', Buffer.from('PK'), 'controle.xlsx');
+      .attach('file', PLANILHA, 'controle.xlsx');
 
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ planilha, bancos: [], mapeamento_anterior: anterior });
@@ -368,7 +369,7 @@ describe('POST /statements/excel/planilha', () => {
       .post('/statements/excel/planilha')
       .field('client_id', CLIENTE)
       .field('aba', '0')
-      .attach('file', Buffer.from('PK'), 'controle.xlsx');
+      .attach('file', PLANILHA, 'controle.xlsx');
     expect(res.status).toBe(200);
     expect(mockedLerPlanilha).toHaveBeenCalledWith(expect.anything(), 0);
   });
@@ -380,12 +381,12 @@ describe('POST /statements/excel/planilha', () => {
     const com = await request(app)
       .post('/statements/excel/planilha')
       .field('client_id', CLIENTE)
-      .attach('file', Buffer.from('PK'), 'controle.xlsx');
+      .attach('file', PLANILHA, 'controle.xlsx');
     expect(com.status).toBe(200);
     expect(com.body.mapeamento_anterior).toBeNull();
     expect(mockedLerPlanilha).toHaveBeenLastCalledWith(expect.anything(), undefined);
 
-    const sem = await request(app).post('/statements/excel/planilha').attach('file', Buffer.from('x'), 'c.xls');
+    const sem = await request(app).post('/statements/excel/planilha').attach('file', PLANILHA, 'c.xls');
     expect(sem.status).toBe(200);
     expect(ops).toHaveLength(2); // só as buscas do primeiro pedido: última importação e contas dos bancos
   });
@@ -396,7 +397,7 @@ describe('POST /statements/excel/planilha', () => {
     const res = await request(app)
       .post('/statements/excel/planilha')
       .field('client_id', CLIENTE)
-      .attach('file', Buffer.from('PK'), 'controle.xlsx');
+      .attach('file', PLANILHA, 'controle.xlsx');
     expect(res.status).toBe(200);
     expect(res.body.mapeamento_anterior).toBeNull();
   });
@@ -404,7 +405,7 @@ describe('POST /statements/excel/planilha', () => {
   it('400 quando o arquivo não é planilha Excel', async () => {
     const { app } = appWith(handlerFor({}));
     for (const nome of ['extrato.pdf', 'extrato.csv', 'extrato.ofx']) {
-      const res = await request(app).post('/statements/excel/planilha').attach('file', Buffer.from('x'), nome);
+      const res = await request(app).post('/statements/excel/planilha').attach('file', nome.endsWith('.pdf') ? PDF_MINIMO : Buffer.from('x'), nome);
       expect(res.status).toBe(400);
       expect(res.body.error).toMatch(/planilha Excel/);
     }
@@ -414,7 +415,7 @@ describe('POST /statements/excel/planilha', () => {
   it('erro de leitura da planilha (ex.: senha) sobe como 422', async () => {
     mockedLerPlanilha.mockRejectedValue(unprocessable('planilha protegida por senha', { code: 'encrypted' }));
     const { app } = appWith(handlerFor({}));
-    const res = await request(app).post('/statements/excel/planilha').attach('file', Buffer.from('x'), 'c.xlsx');
+    const res = await request(app).post('/statements/excel/planilha').attach('file', PLANILHA, 'c.xlsx');
     expect(res.status).toBe(422);
     expect(res.body.error).toMatch(/senha/);
   });
@@ -438,7 +439,7 @@ describe('POST /statements/excel', () => {
       // planilha do cliente não diz de qual empresa é: o operador confirma (travas.ts)
       .field('confirmo_empresa', 'true')
       .field('mapeamento', typeof mapeamento === 'string' ? mapeamento : JSON.stringify(mapeamento))
-      .attach('file', Buffer.from('PK'), nome);
+      .attach('file', /\.xls/.test(nome) ? PLANILHA : Buffer.from('data;valor'), nome);
   }
 
   it('lê pelas colunas escolhidas, guarda a escolha no extrato e segue pra revisão', async () => {
@@ -721,7 +722,7 @@ describe('POST /statements/classificar', () => {
     const res = await request(app)
       .post('/statements/classificar')
       .field('client_id', '11111111-1111-1111-1111-111111111111')
-      .attach('file', Buffer.from('%PDF'), 'e.pdf');
+      .attach('file', PDF_MINIMO, 'e.pdf');
 
     expect(res.status).toBe(422);
     expect(updates.some((u) => (u.payload as { status?: string }).status === 'erro')).toBe(true);
@@ -825,7 +826,7 @@ describe('POST /statements/:id/reimport', () => {
     );
     const res = await request(app)
       .post('/statements/s1/reimport')
-      .attach('file', Buffer.from('PK'), 'controle-setembro.xlsx');
+      .attach('file', PLANILHA, 'controle-setembro.xlsx');
     expect(res.status).toBe(400);
     expect(res.body.error).toMatch(/nova importação Excel/);
     expect(mockedParser).not.toHaveBeenCalled();
@@ -884,7 +885,7 @@ describe('POST /statements/:id/reimport', () => {
     });
     const res = await request(app)
       .post('/statements/s1/reimport')
-      .attach('file', Buffer.from('%PDF novo'), 'extrato.pdf');
+      .attach('file', Buffer.from('%PDF-1.4 novo'), 'extrato.pdf');
     expect(res.status).toBeGreaterThanOrEqual(500);
     expect(storageOps.some((o) => o.action === 'remove')).toBe(false);
     expect(storageOps.find((o) => o.action === 'upload')?.path).not.toBe('esc-1/s1/extrato.pdf');
@@ -907,7 +908,7 @@ describe('POST /statements/:id/reimport', () => {
     );
     const res = await request(app)
       .post('/statements/s1/reimport')
-      .attach('file', Buffer.from('%PDF'), 'e.pdf');
+      .attach('file', PDF_MINIMO, 'e.pdf');
     expect(res.status).toBe(422);
     expect(ops.some((o) => o.table === 'transactions' && o.verb === 'delete')).toBe(false);
   });

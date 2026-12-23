@@ -8,6 +8,7 @@ import { callParserExcel } from '../statements/parserClient.js';
 import { statementsRouter } from '../statements/router.js';
 import { errorHandler } from '../middleware/error.js';
 import { makeFakeSupabase } from '../test/fakeSupabase.js';
+import { PLANILHA } from '../test/xlsx.js';
 import { bancoEmMemoria, type Linha } from '../test/bancoEmMemoria.js';
 import { contasPorClassificacao } from './porClassificacao.js';
 import { reaplicarMemoria } from './reaplicar.js';
@@ -113,7 +114,7 @@ describe('POST /statements/excel com a coluna Classificação', () => {
     app.use(errorHandler);
     const res = await request(app).post('/statements/excel').field('client_id', C).field('banco_conta_contabil', '8').field('confirmo_empresa', 'true')
       .field('mapeamento', JSON.stringify({ aba: 0, data: 0, valor: 1, historico: [2], classificacao: 3 }))
-      .attach('file', Buffer.from('PK'), 'a.xlsx');
+      .attach('file', PLANILHA, 'a.xlsx');
     expect(res.status).toBe(201);
     const novas = fake.ops.find((o) => o.table === 'transactions' && o.verb === 'insert')!.payload as Linha[];
     expect(novas.map((x) => [x.descricao_raw, x.conta_contabil, x.origem_preenchimento, x.hist_code])).toEqual([

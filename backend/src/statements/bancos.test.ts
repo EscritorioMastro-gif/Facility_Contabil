@@ -8,6 +8,7 @@ import { callParserExcel, lerPlanilha, type ParseResult } from './parserClient.j
 import { statementsRouter } from './router.js';
 import { errorHandler } from '../middleware/error.js';
 import { makeFakeSupabase, type FakeHandler, type FakeOp, type FakeRpcHandler } from '../test/fakeSupabase.js';
+import { PLANILHA } from '../test/xlsx.js';
 
 const parser = vi.mocked(callParserExcel);
 const CLIENTE = '11111111-1111-1111-1111-111111111111';
@@ -73,7 +74,7 @@ function importar(app: express.Express, contas: unknown = CONTAS, campos: Record
   let r = request(app).post('/statements/excel').field('client_id', CLIENTE).field('mapeamento', JSON.stringify(MAPA));
   if (contas) r = r.field('contas_banco', JSON.stringify(contas));
   for (const [k, v] of Object.entries(campos)) r = r.field(k, v);
-  return r.attach('file', Buffer.from('PK'), 'controle.xlsm');
+  return r.attach('file', PLANILHA, 'controle.xlsm');
 }
 
 beforeEach(() => {
@@ -177,7 +178,7 @@ describe('POST /statements/excel com a coluna Banco', () => {
       .post('/statements/excel')
       .field('client_id', CLIENTE)
       .field('mapeamento', JSON.stringify({ ...MAPA, banco: null }))
-      .attach('file', Buffer.from('PK'), 'a.xlsx');
+      .attach('file', PLANILHA, 'a.xlsx');
     expect(res.status).toBe(400);
   });
 });
@@ -187,7 +188,7 @@ describe('memória das contas dos bancos', () => {
     vi.mocked(lerPlanilha).mockResolvedValue({ formato: 'xlsx', abas: [], aba: 0, colunas: 0, linhas: [], total_linhas: 0, truncado: false });
     const memoria = [{ chave: 'nubank', nome: 'Nubank', conta_contabil: '10002' }];
     const { app } = montar({ 'cliente_bancos.select': () => memoria });
-    const res = await request(app).post('/statements/excel/planilha').field('client_id', CLIENTE).attach('file', Buffer.from('PK'), 'a.xlsx');
+    const res = await request(app).post('/statements/excel/planilha').field('client_id', CLIENTE).attach('file', PLANILHA, 'a.xlsx');
     expect(res.body.bancos).toEqual(memoria);
   });
 

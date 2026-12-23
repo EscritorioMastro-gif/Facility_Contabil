@@ -30,7 +30,7 @@ const letra = (i: number) => {
   return s;
 };
 
-function zip(arquivos: Array<[string, string]>, comprimir: boolean): Buffer {
+export function zipDeTeste(arquivos: Array<[string, string]>, comprimir: boolean): Buffer {
   const locais: Buffer[] = [];
   const centrais: Buffer[] = [];
   let offset = 0;
@@ -107,7 +107,7 @@ export function xlsxDeTeste(
   const ss = `<?xml version="1.0" encoding="UTF-8"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${compartilhadas
     .map((s) => `<si><t xml:space="preserve">${esc(s)}</t></si>`)
     .join('')}</sst>`;
-  return zip(
+  return zipDeTeste(
     [
       ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>'],
       ['xl/workbook.xml', workbook],
@@ -118,3 +118,7 @@ export function xlsxDeTeste(
     comprimir,
   );
 }
+
+/** Arquivos mínimos que passam na trava do envio (lib/travaArquivo.ts). */
+export const PLANILHA = xlsxDeTeste({ Extrato: [['Data', 'Valor']] });
+export const PDF_MINIMO = Buffer.from('%PDF-1.4\n%%EOF', 'latin1');

@@ -13,6 +13,7 @@ import { adminDe } from '../lib/admin.js';
 import { badRequest, forbidden, notFound } from '../lib/httpError.js';
 import { emLotes, lerTodas, mapPgrstError } from '../lib/pgrst.js';
 import { logger } from '../lib/logger.js';
+import { travaDoArquivo } from '../lib/travaArquivo.js';
 import { ipDoCliente } from '../lib/ip.js';
 import {
   bulkUpdateClassificacaoSchema,
@@ -105,7 +106,7 @@ portalExtratosRouter.get('/', async (req, res, next) => {
 // --------------------------------------------------------------------------- #
 // POST /classificar  — o cliente envia o extrato de uma empresa dele
 // --------------------------------------------------------------------------- #
-portalExtratosRouter.post('/classificar', upload.single('file'), async (req, res, next) => {
+portalExtratosRouter.post('/classificar', upload.single('file'), travaDoArquivo, async (req, res, next) => {
   try {
     const admin = adminDe(req);
     const userId = req.auth!.userId;
